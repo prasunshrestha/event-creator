@@ -10,6 +10,7 @@ on:
       - config.js
       - index.html
       - styles.css
+      - time-zones.js
 
 permissions:
   contents: read
@@ -35,7 +36,7 @@ jobs:
       - name: Stage frontend
         run: |
           mkdir _site
-          cp index.html styles.css app.js calendar.js config.js _site/
+          cp index.html styles.css app.js calendar.js config.js time-zones.js _site/
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site

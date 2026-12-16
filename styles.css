@@ -100,3 +100,20 @@ dialog::backdrop { background: #070c09bb; }
   .input-bottom > span { order: 2; }
   .input-bottom .primary { width: 100%; }
 }
+
+.zone-field { margin: 14px 0; }
+.zone-field label { margin: 0 0 7px; }
+.zone-control { position: relative; }
+.zone-popup { position: absolute; top: calc(100% + 4px); z-index: 2; left: 0; right: 0; }
+.zone-options, .zone-empty {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 12px 28px #0008;
+}
+.zone-options { max-height: 15rem; overflow: auto; overscroll-behavior: contain; padding: 4px; list-style: none; }
+.zone-options li { padding: 10px 12px; border-radius: 5px; cursor: pointer; }
+.zone-options li:hover, .zone-options li[aria-selected="true"] { background: #354d3a; }
+.zone-empty { padding: 12px; color: var(--muted); }
+#zone-search[aria-invalid="true"] { border-color: #f0a89b; }

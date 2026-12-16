@@ -19,7 +19,18 @@
       </section>
       <section class="card result-card" aria-labelledby="preview-title"><div class="card-heading"><div><div class="step">02 / REVIEW</div><h2 id="preview-title">Event preview</h2></div></div>
         <div id="empty-state" class="empty-state"><div class="calendar-art"><div class="calendar-top"><span></span><span></span></div><div class="calendar-body"><div>·</div></div></div><h3>No event yet</h3><p>Event details will appear here for review.</p></div>
-        <form id="event-form" hidden><div class="notice" id="warnings" hidden></div><label>Event name<input name="title" required placeholder="Event name"></label><div class="form-grid"><label>Start date<input name="startDate" type="date" required></label><label>End date <small>(inclusive)</small><input name="endDate" type="date" required></label></div><label class="check"><input name="allDay" type="checkbox"> All-day event</label><div class="form-grid" id="time-fields"><label>Start time<input name="startTime" type="time"></label><label>End time<input name="endTime" type="time"></label></div><label>Event time zone <small>(IANA, e.g. Asia/Kathmandu)</small><input name="timeZone" placeholder="Choose or enter a time zone"></label><p class="hint" id="zone-hint">Use the time zone specified for the event.</p>
+        <form id="event-form" hidden><div class="notice" id="warnings" hidden></div><label>Event name<input name="title" required placeholder="Event name"></label><div class="form-grid"><label>Start date<input name="startDate" type="date" required></label><label>End date <small>(inclusive)</small><input name="endDate" type="date" required></label></div><label class="check"><input name="allDay" type="checkbox"> All-day event</label><div class="form-grid" id="time-fields"><label>Start time<input name="startTime" type="time"></label><label>End time<input name="endTime" type="time"></label></div><div class="zone-field" id="zone-field">
+            <label for="zone-search">Event time zone</label>
+            <div class="zone-control">
+              <input id="zone-search" type="text" role="combobox" aria-controls="zone-options" aria-expanded="false" aria-autocomplete="list" aria-describedby="zone-hint" autocomplete="off" spellcheck="false" placeholder="Search a city or time zone">
+              <input type="hidden" name="timeZone">
+              <div class="zone-popup">
+                <ul id="zone-options" class="zone-options" role="listbox" aria-label="Time zone matches" hidden></ul>
+                <p id="zone-empty" class="zone-empty" role="status" hidden>No matching cities or time zones.</p>
+              </div>
+            </div>
+            <p class="hint" id="zone-hint">Try Kathmandu, Eastern Time, or Pacific Time.</p>
+          </div>
           <label>Location<input name="location" placeholder="Venue, address, or online"></label><div class="location-actions"><button class="secondary" id="find-places" type="button" hidden>⌕ &nbsp; Find on Google Maps</button><span id="location-state">Not verified</span></div><div id="places" class="places"></div><p class="hint" id="place-status" role="status"></p>
           <label>Notes<textarea name="notes" rows="4" placeholder="Links, registration details, and other relevant information"></textarea></label><p class="hint">Review the details before downloading.</p><button class="primary download" type="submit">Download calendar event <span>↓</span></button><p class="status" id="form-status" role="status"></p>
         </form>

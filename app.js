@@ -1,7 +1,10 @@
 import { buildCalendar } from './calendar.js';
 import { API_BASE, TURNSTILE_SITE_KEY } from './config.js';
+import { createTimeZonePicker } from './time-zones.js';
 const $ = selector => document.querySelector(selector);
 const form = $('#event-form');
+const timeZonePicker = createTimeZonePicker($('#zone-search'), form.elements.timeZone, $('#zone-options'), $('#zone-empty'));
+const zoneHint = 'Try Kathmandu, Eastern Time, or Pacific Time.';
 let images = []; let selectedPlace = null;
 const inputStatus = $('#input-status');
 const localPreview = location.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(location.hostname) && location.port === '8000';
@@ -97,7 +100,11 @@ for (const name of ['dragleave','drop']) drop.addEventListener(name,e => { e.pre
 drop.addEventListener('drop', e => addFiles(e.dataTransfer.files));
 document.addEventListener('paste', e => { const files = [...(e.clipboardData?.items || [])].filter(item => item.kind === 'file' && item.type.startsWith('image/')).map(item => item.getAsFile()).filter(Boolean); if (files.length) { e.preventDefault(); addFiles(files); } });
 function localDate() { const d = new Date(); return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'); }
-function setAllDay() { $('#time-fields').hidden = form.elements.allDay.checked; }
+function setAllDay() {
+  const allDay = form.elements.allDay.checked;
+  $('#time-fields').hidden = allDay;
+  $('#zone-field').hidden = allDay;
+}
 form.elements.allDay.addEventListener('change',setAllDay);
 $('#extract').addEventListener('click', async () => {
   inputStatus.textContent = ''; const text = $('#source-text').value;
@@ -106,12 +113,13 @@ $('#extract').addEventListener('click', async () => {
   try {
     await waitForBackend(button);
     const {event} = await api('/extract',{text,images:images.map(({type,data})=>({type,data})),today:localDate()});
-    for (const key of ['title','startDate','endDate','startTime','endTime','timeZone','location','notes']) form.elements[key].value = typeof event[key] === 'string' ? event[key] : '';
+    for (const key of ['title','startDate','endDate','startTime','endTime','location','notes']) form.elements[key].value = typeof event[key] === 'string' ? event[key] : '';
+    timeZonePicker.set(typeof event.timeZone === 'string' ? event.timeZone : '');
     form.elements.allDay.checked = event.allDay === true; setAllDay();
     const warnings = Array.isArray(event.warnings) ? event.warnings.filter(x => typeof x === 'string') : [];
     $('#warnings').textContent = warnings.length ? 'Review: ' + warnings.join(' · ') : ''; $('#warnings').hidden = !warnings.length;
     $('#empty-state').hidden = true; form.hidden = false; selectedPlace = null; $('#location-state').textContent = 'Not verified'; $('#places').replaceChildren(); $('#place-status').textContent = ''; $('#form-status').textContent = '';
-    $('#zone-hint').textContent = 'Use the time zone specified for the event.';
+    $('#zone-hint').textContent = zoneHint;
   } catch (error) { inputStatus.textContent = error.message || 'Could not reach the extraction service.'; }
   finally { button.disabled = false; button.innerHTML = 'Find event details <span>↗</span>'; }
 });
@@ -126,14 +134,20 @@ $('#find-places').addEventListener('click', async () => {
     status.textContent = 'Select the correct place. Results provided by Google Maps.';
     for (const place of places) { const button = document.createElement('button'); button.type = 'button'; button.className = 'place'; button.textContent = place.name; const detail = document.createElement('small'); detail.textContent = [place.address,place.timeZone].filter(Boolean).join(' · '); button.append(detail); button.onclick = () => {
       selectedPlace = place; form.elements.location.value = [place.name,place.address].filter(Boolean).join(', '); $('#location-state').textContent = '✓ Selected on Google Maps'; list.replaceChildren();
-      if (place.timeZone && !form.elements.timeZone.value.trim()) { form.elements.timeZone.value = place.timeZone; $('#zone-hint').textContent = 'Time zone from the selected Google Maps place. Check it against the invitation.'; }
+      if (place.timeZone && !form.elements.timeZone.value.trim()) { timeZonePicker.set(place.timeZone); $('#zone-hint').textContent = 'Time zone from the selected Google Maps place. Check it against the invitation.'; }
       else if (place.timeZone && form.elements.timeZone.value.trim() !== place.timeZone) $('#zone-hint').textContent = `Google Maps reports ${place.timeZone} for this venue. Your event uses ${form.elements.timeZone.value}; check the invitation and choose the correct zone.`;
       status.textContent = 'Place selected. Confirm this is the venue from your invitation.';
     }; list.append(button); }
   } catch (error) { status.textContent = error.message || 'Could not search for this location.'; }
 });
 form.addEventListener('submit', e => {
-  e.preventDefault(); const values = Object.fromEntries(new FormData(form).entries()); values.allDay = form.elements.allDay.checked;
+  e.preventDefault();
+  if (!form.elements.allDay.checked && !timeZonePicker.validate()) {
+    $('#form-status').style.color = '';
+    $('#form-status').textContent = 'Choose an event time zone from the list.';
+    return;
+  }
+  const values = Object.fromEntries(new FormData(form).entries()); values.allDay = form.elements.allDay.checked;
   if (selectedPlace?.url) values.notes = [values.notes, `Google Maps: ${selectedPlace.url}`].filter(Boolean).join('\n\n');
   try { const content = buildCalendar(values); const url = URL.createObjectURL(new Blob([content],{type:'text/calendar;charset=utf-8'})); const a = document.createElement('a'); a.href = url; a.download = 'gather-event.ics'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url),1000); $('#form-status').style.color = '#a7d5b1'; $('#form-status').textContent = 'Downloaded. Open the file to add it to Apple Calendar.'; }
   catch (error) { $('#form-status').style.color = ''; $('#form-status').textContent = error.message; }

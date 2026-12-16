@@ -13,7 +13,7 @@ export function localToUtc(date, time, zone) {
   const target = dateParts(date, time);
   let formatter;
   try { formatter = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); }
-  catch { throw new Error('Enter a valid IANA time zone, such as Asia/Kathmandu.'); }
+  catch { throw new Error('Choose a valid event time zone.'); }
   const parts = ms => Object.fromEntries(formatter.formatToParts(ms).filter(p => p.type !== 'literal').map(p => [p.type, Number(p.value)]));
   const offsets = new Set();
   for (let h = -48; h <= 48; h += 6) {
