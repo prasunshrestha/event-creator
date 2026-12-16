@@ -55,6 +55,27 @@ async function api(path, payload) {
   if (!response.ok) throw new Error(result.error || `Request failed (${response.status}). Please try again.`);
   return result;
 }
+
+async function waitForBackend(button) {
+  if (localPreview || !API_BASE || TURNSTILE_SITE_KEY) return;
+
+  // The free Render service can be asleep. Wait for it before sending the event.
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`${API_BASE}/health`, {signal: AbortSignal.timeout(5_000)});
+      if (response.ok && (await response.json()).ready) {
+        button.textContent = 'Extracting event details…';
+        return;
+      }
+    } catch {
+      // Render may serve a temporary loading page while the process starts.
+    }
+    button.textContent = 'Starting extraction service…';
+    await new Promise(resolve => setTimeout(resolve, 3_000));
+  }
+  throw new Error('The extraction service is still starting. Try again shortly.');
+}
 function renderImages() {
   const host = $('#attachments'); host.replaceChildren();
   images.forEach((image, index) => { const tag = document.createElement('span'); tag.className = 'attachment'; tag.textContent = image.name; const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×'; remove.setAttribute('aria-label',`Remove ${image.name}`); remove.onclick = () => { images.splice(index,1); renderImages(); }; tag.append(remove); host.append(tag); });
@@ -83,6 +104,7 @@ $('#extract').addEventListener('click', async () => {
   if (!text.trim() && !images.length) { inputStatus.textContent = 'Paste some details or add an image first.'; return; }
   const button = $('#extract'); button.disabled = true; button.textContent = 'Extracting event details…';
   try {
+    await waitForBackend(button);
     const {event} = await api('/extract',{text,images:images.map(({type,data})=>({type,data})),today:localDate()});
     for (const key of ['title','startDate','endDate','startTime','endTime','timeZone','location','notes']) form.elements[key].value = typeof event[key] === 'string' ? event[key] : '';
     form.elements.allDay.checked = event.allDay === true; setAllDay();
@@ -90,7 +112,7 @@ $('#extract').addEventListener('click', async () => {
     $('#warnings').textContent = warnings.length ? 'Review: ' + warnings.join(' · ') : ''; $('#warnings').hidden = !warnings.length;
     $('#empty-state').hidden = true; form.hidden = false; selectedPlace = null; $('#location-state').textContent = 'Not verified'; $('#places').replaceChildren(); $('#place-status').textContent = ''; $('#form-status').textContent = '';
     $('#zone-hint').textContent = 'Use the time zone specified for the event.';
-  } catch (error) { inputStatus.textContent = error.message || 'Could not connect to the Worker.'; }
+  } catch (error) { inputStatus.textContent = error.message || 'Could not reach the extraction service.'; }
   finally { button.disabled = false; button.innerHTML = 'Find event details <span>↗</span>'; }
 });
 form.elements.location.addEventListener('input', () => { selectedPlace = null; $('#location-state').textContent = 'Not verified'; $('#places').replaceChildren(); });
