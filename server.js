@@ -17,7 +17,16 @@ function limiter(ip) {
   requests.push(now); perIp.set(key,requests); total.push(now); return true;
 }
 const server=createServer(async (req,res)=>{
-  if(req.method==='GET' && req.url==='/health') {res.writeHead(200,{'Content-Type':'text/plain','Cache-Control':'no-store'});res.end('OK');return;}
+  if (req.method === 'GET' && req.url === '/health') {
+    const ready = Boolean(env.GEMINI_API_KEY);
+    const headers = {'Content-Type': 'application/json', 'Cache-Control': 'no-store', Vary: 'Origin'};
+    if (req.headers.origin === env.ALLOWED_ORIGINS) {
+      headers['Access-Control-Allow-Origin'] = env.ALLOWED_ORIGINS;
+    }
+    res.writeHead(ready ? 200 : 503, headers);
+    res.end(JSON.stringify({ready}));
+    return;
+  }
   if(!['/extract'].includes(req.url)) {res.writeHead(404);res.end();return;}
   try {
     const chunks=[]; let size=0;
