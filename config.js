@@ -1,0 +1,4 @@
+// Public deployment settings; these values are not secrets.
+// Set both once when deploying the site. The localhost preview needs neither.
+export const API_BASE = '';
+export const TURNSTILE_SITE_KEY = '';
