@@ -156,12 +156,15 @@ $('#extract').addEventListener('click', async () => {
     if (!await ready) return;
     const {event} = await api('/extract',payload,button);
     for (const key of ['title','startDate','endDate','startTime','endTime','location','notes']) form.elements[key].value = typeof event[key] === 'string' ? event[key] : '';
-    timeZonePicker.set(typeof event.timeZone === 'string' ? event.timeZone : '');
+    const eventZone = typeof event.timeZone === 'string' ? event.timeZone.trim() : '';
+    timeZonePicker.set(eventZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
     form.elements.allDay.checked = event.allDay === true; setAllDay();
     const warnings = Array.isArray(event.warnings) ? event.warnings.filter(x => typeof x === 'string') : [];
     $('#warnings').textContent = warnings.length ? 'Review: ' + warnings.join(' · ') : ''; $('#warnings').hidden = !warnings.length;
     $('#empty-state').hidden = true; form.hidden = false; selectedPlace = null; $('#location-state').textContent = 'Not verified'; $('#places').replaceChildren(); $('#place-status').textContent = ''; $('#form-status').textContent = '';
-    $('#zone-hint').textContent = zoneHint;
+    $('#zone-hint').textContent = !eventZone && form.elements.timeZone.value
+      ? 'Defaults to your device’s time zone when the event doesn’t specify one.'
+      : zoneHint;
   } catch (error) { inputStatus.textContent = error.message || 'Could not reach the extraction service.'; }
   finally { button.disabled = false; button.innerHTML = 'Find event details <span>↗</span>'; }
 });
