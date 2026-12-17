@@ -1,3 +1,5 @@
+import {verifyTurnstile} from './turnstile.js';
+
 const schema = {
   type: 'OBJECT', properties: {
     title: {type:'STRING'}, startDate:{type:'STRING'}, endDate:{type:'STRING'}, startTime:{type:'STRING'}, endTime:{type:'STRING'}, timeZone:{type:'STRING'}, location:{type:'STRING'}, notes:{type:'STRING'}, allDay:{type:'BOOLEAN'}, warnings:{type:'ARRAY',items:{type:'STRING'}}
@@ -12,18 +14,10 @@ async function protect(request, env, body, origin) {
     env.IP_LIMITER.limit({key:ip}), env.GLOBAL_LIMITER.limit({key:'all-requests'})
   ]);
   if (!individual.success || !total.success) return {status:429,error:'Too many requests. Please try again shortly.'};
-  if (typeof body.turnstileToken !== 'string' || !body.turnstileToken || body.turnstileToken.length > 2048) return {status:403,error:'Verification failed. Please try again.'};
-  const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-    method:'POST', headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({secret:env.TURNSTILE_SECRET,response:body.turnstileToken,remoteip:ip})
-  });
-  if (!response.ok) return {status:503,error:'Verification is unavailable. Please try again.'};
-  const result = await response.json();
-  if (!result.success || result.action !== 'event_creator' || result.hostname !== new URL(origin).hostname) return {status:403,error:'Verification failed. Please try again.'};
-  return null;
+  return verifyTurnstile(env.TURNSTILE_SECRET, body?.turnstileToken, new URL(origin).hostname, ip);
 }
 
-// The Worker always uses protect. Only the loopback-only development server injects a bypass.
+// Render supplies its own guard with the same Turnstile verification.
 export async function handleRequest(request, env, verify = protect) {
   const origin = request.headers.get('Origin');
   const allowed = (env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);

@@ -19,10 +19,11 @@ Open [http://localhost:8000](http://localhost:8000). The local server is loopbac
 GitHub Pages serves the frontend from `prasunshrestha.github.io/event-creator/`. Render runs the Gemini backend.
 
 1. On Render, create a Free Node.js web service from this repository's `main` branch. Use `npm test` for the build, `npm start` for the start command, and `/health` for the health check.
-2. Set `GEMINI_API_KEY` in the service's environment variables. Keep the key out of GitHub and the browser.
-3. Set `API_BASE` in `config.js` to the service's public HTTPS origin. The GitHub Pages workflow publishes the frontend on pushes that change it.
+2. Create a [free managed Turnstile widget](https://developers.cloudflare.com/turnstile/get-started/widget-management/dashboard/) for `prasunshrestha.github.io`.
+3. Set `GEMINI_API_KEY` and `TURNSTILE_SECRET` in the Render service environment. Keep both secrets on Render and out of GitHub.
+4. Set `API_BASE` in `config.js` to the service's public HTTPS origin. Set `TURNSTILE_SITE_KEY` to the widget's public site key. The GitHub Pages workflow publishes the configured frontend on pushes that change it. Deploy the matching backend commit on Render.
 
-The first extraction after inactivity can take about a minute while [Render wakes the free instance](https://render.com/docs/free#spinning-down-on-idle). The backend uses in-memory request limits, which reset when the service restarts. Event text and images are sent to Gemini. Locations are editable and unverified.
+Opening the page starts a health check, so [Render can wake its free instance](https://render.com/docs/free#spinning-down-on-idle) while you enter event details. Render verifies the Turnstile token and checks its hostname and action before sending event text and images to Gemini. Render also limits requests and tracks recently used tokens in memory. That state resets when the service restarts. Locations are editable and unverified.
 
 ## Calendar behavior
 

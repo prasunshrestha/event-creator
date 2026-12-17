@@ -1,5 +1,5 @@
 import { buildCalendar } from './calendar.js';
-import { API_BASE, TURNSTILE_SITE_KEY } from './config.js';
+import { API_BASE, TURNSTILE_SITE_KEY } from './config.js?v=turnstile';
 import { createTimeZonePicker } from './time-zones.js';
 const $ = selector => document.querySelector(selector);
 const form = $('#event-form');
@@ -9,7 +9,7 @@ let images = []; let selectedPlace = null;
 const inputStatus = $('#input-status');
 const startupStatus = $('#startup-status');
 const localPreview = location.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(location.hostname) && location.port === '8000';
-const usesRenderHealthCheck = !localPreview && Boolean(API_BASE) && !TURNSTILE_SITE_KEY;
+const usesRenderHealthCheck = !localPreview && Boolean(API_BASE);
 let backendStartup;
 let backendReadyUntil = 0;
 let verificationInProgress = false;
@@ -19,8 +19,19 @@ function loadTurnstile() {
   turnstileScript = new Promise((resolve, reject) => {
     const script = document.createElement('script');
     script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-    script.onload = resolve;
-    script.onerror = () => { turnstileScript = null; reject(new Error('Verification could not load. Please try again.')); };
+    const fail = () => {
+      clearTimeout(timeout);
+      script.remove();
+      turnstileScript = null;
+      reject(new Error('Verification could not load. Try again.'));
+    };
+    const timeout = setTimeout(fail, 12_000);
+    script.onload = () => {
+      clearTimeout(timeout);
+      if (window.turnstile) resolve();
+      else fail();
+    };
+    script.onerror = fail;
     document.head.append(script);
   });
   return turnstileScript;
@@ -28,7 +39,7 @@ function loadTurnstile() {
 async function verificationToken() {
   if (localPreview) return '';
   if (!API_BASE) throw new Error('The service is not configured yet.');
-  if (!TURNSTILE_SITE_KEY) return ''; // Render uses server-side request limits instead.
+  if (!TURNSTILE_SITE_KEY) throw new Error('The verification service is not configured.');
   if (verificationInProgress) throw new Error('Please wait for the current request to finish.');
   verificationInProgress = true;
   let widget;
@@ -41,12 +52,13 @@ async function verificationToken() {
       try {
         widget = window.turnstile.render(container, {
           sitekey: TURNSTILE_SITE_KEY, action: 'event_creator', execution: 'execute', appearance: 'interaction-only',
+          theme: 'dark', size: 'flexible', retry: 'never', 'response-field': false,
           callback: done(resolve),
           'error-callback': done(() => reject(new Error('Verification failed. Please try again.'))),
           'expired-callback': done(() => reject(new Error('Verification expired. Please try again.'))),
           'timeout-callback': done(() => reject(new Error('Verification timed out. Please try again.')))
         });
-        window.turnstile.execute(widget);
+        window.turnstile.execute('#verification');
       } catch { clearTimeout(timer); reject(new Error('Verification could not start. Please try again.')); }
     });
   } finally {
@@ -54,8 +66,10 @@ async function verificationToken() {
     verificationInProgress = false;
   }
 }
-async function api(path, payload) {
+async function api(path, payload, button) {
+  if (button && !localPreview) button.textContent = 'Verifying…';
   const token = await verificationToken();
+  if (button) button.textContent = 'Extracting event details…';
   const base = localPreview ? '' : API_BASE;
   const response = await fetch(base + path, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,turnstileToken:token})});
   const result = await response.json().catch(() => ({}));
@@ -140,8 +154,7 @@ $('#extract').addEventListener('click', async () => {
     const ready = prepareBackend();
     if (backendStartup) button.textContent = 'Waiting for the service…';
     if (!await ready) return;
-    button.textContent = 'Extracting event details…';
-    const {event} = await api('/extract',payload);
+    const {event} = await api('/extract',payload,button);
     for (const key of ['title','startDate','endDate','startTime','endTime','location','notes']) form.elements[key].value = typeof event[key] === 'string' ? event[key] : '';
     timeZonePicker.set(typeof event.timeZone === 'string' ? event.timeZone : '');
     form.elements.allDay.checked = event.allDay === true; setAllDay();
