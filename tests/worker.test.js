@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker, {handleRequest} from '../worker/index.js';
+import {geminiQuotaDay} from '../quota-worker/index.js';
 const limiter = {limit:async()=>({success:true})};
-const env = {ALLOWED_ORIGINS:'https://example.github.io',TURNSTILE_SECRET:'test-secret',IP_LIMITER:limiter,GLOBAL_LIMITER:limiter,GEMINI_API_KEY:'test-key',GOOGLE_MAPS_API_KEY:'test-maps'};
+const quota = first => ({prepare: () => ({bind: () => ({first})})});
+const env = {ALLOWED_ORIGINS:'https://example.github.io',TURNSTILE_SECRET:'test-secret',IP_LIMITER:limiter,GLOBAL_LIMITER:limiter,GEMINI_API_KEY:'test-key',GOOGLE_MAPS_API_KEY:'test-maps',GEMINI_DAILY_CAP:'100',QUOTA_DB:quota(async () => ({requests:1}))};
 function request(path, body={}, origin='https://example.github.io') {return new Request('https://worker.example'+path,{method:'POST',headers:{Origin:origin,'CF-Connecting-IP':'192.0.2.1','Content-Type':'application/json'},body:JSON.stringify(body)});}
 const payload={text:'Dinner',images:[],today:'2027-01-01',turnstileToken:'sample-token'};
 test('fails closed for unknown origin, missing security configuration and missing token',async()=>{
@@ -30,6 +32,72 @@ test('validates each challenge before calling Gemini and Maps',async()=>{
     const extract=await worker.fetch(request('/extract',payload),env); assert.equal((await extract.json()).event.title,'Dinner'); assert.equal(calls[1][1].headers['x-goog-api-key'],'test-key'); assert.equal(JSON.parse(calls[1][1].body).generationConfig.responseMimeType,'application/json');
     const places=await worker.fetch(request('/places',{query:'Venue',turnstileToken:'second-token'}),env); assert.equal((await places.json()).places[0].timeZone,'Asia/Kathmandu'); assert.match(calls[3][1].headers['X-Goog-FieldMask'],/places.timeZone/); assert.equal(JSON.parse(calls[2][1].body).response,'second-token');
   } finally {globalThis.fetch=original;}
+});
+
+test('the Worker verifies Turnstile and reserves from the shared D1 cap before calling Gemini', async t => {
+  const calls = [];
+  let valid = false;
+  let row = null;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.includes('siteverify')) {
+      calls.push('verify');
+      return Response.json({success:valid,hostname:'example.github.io',action:'event_creator'});
+    }
+    calls.push('gemini');
+    return Response.json({candidates:[{content:{parts:[{text:'{"title":"Dinner"}'}]}}]});
+  });
+  const workerEnv = {...env, QUOTA_DB: {
+    prepare(sql) {
+      assert.match(sql, /ON CONFLICT[\s\S]+WHERE requests < \?2/);
+      return {bind(day, cap) {
+        assert.equal(day, geminiQuotaDay());
+        assert.equal(cap, 100);
+        return {first: async () => { calls.push('quota'); return row; }};
+      }};
+    },
+  }};
+  assert.equal((await worker.fetch(request('/extract', {...payload, turnstileToken:''}), workerEnv)).status, 403);
+  assert.deepEqual(calls, []);
+  assert.equal((await worker.fetch(request('/extract', payload), workerEnv)).status, 403);
+  assert.deepEqual(calls.splice(0), ['verify']);
+  valid = true;
+  assert.equal((await worker.fetch(request('/extract', payload), {...workerEnv, QUOTA_DB:null})).status, 503);
+  assert.deepEqual(calls.splice(0), ['verify']);
+  assert.equal((await worker.fetch(request('/extract', payload), workerEnv)).status, 429);
+  assert.deepEqual(calls.splice(0), ['verify', 'quota']);
+  row = {requests:100};
+  assert.equal((await worker.fetch(request('/extract', payload), workerEnv)).status, 200);
+  assert.deepEqual(calls, ['verify', 'quota', 'gemini']);
+});
+
+test('forwards binary screenshots to Gemini and rejects a truncated upload before using quota', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.includes('siteverify')) {
+      calls.push('verify');
+      assert.equal(JSON.parse(options.body).response, 'screenshot-token');
+      return Response.json({success:true, hostname:'example.github.io', action:'event_creator'});
+    }
+    calls.push('gemini');
+    const body = JSON.parse(await options.body.text());
+    assert.deepEqual(body.contents[0].parts[1], {inline_data:{mime_type:'image/png', data:'AAECAw=='}});
+    return Response.json({candidates:[{content:{parts:[{text:'{"title":"Dinner"}'}]}}]});
+  });
+  const workerEnv = {...env, QUOTA_DB:quota(async () => { calls.push('quota'); return {requests:1}; })};
+  const metadata = new TextEncoder().encode(JSON.stringify({text:'Dinner', images:[{type:'image/png', size:4}]}));
+  const prefix = new DataView(new ArrayBuffer(4));
+  prefix.setUint32(0, metadata.length);
+  function upload(bytes) {
+    return new Request('https://worker.example/extract', {
+      method: 'POST',
+      headers: {Origin: 'https://example.github.io', 'CF-Connecting-IP': '192.0.2.1', 'X-Turnstile-Token': 'screenshot-token'},
+      body: new Blob([prefix, metadata, new Uint8Array(bytes)], {type:'application/octet-stream'}),
+    });
+  }
+  assert.equal((await worker.fetch(upload([0, 1, 2]), workerEnv)).status, 400);
+  assert.deepEqual(calls.splice(0), ['verify']);
+  assert.equal((await worker.fetch(upload([0, 1, 2, 3]), workerEnv)).status, 200);
+  assert.deepEqual(calls, ['verify', 'quota', 'gemini']);
 });
 
 test('times out a stalled Gemini request without automatically retrying', async t => {

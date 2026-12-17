@@ -104,8 +104,6 @@ label small { color: var(--muted); font-size: 10px; font-weight: 400; }
 .place small { display: block; margin-top: 4px; color: var(--muted); font-weight: 400; line-height: 1.4; }
 .download { display: flex; justify-content: space-between; width: 100%; margin-top: 14px; }
 .status { margin: 9px 0 0; color: #f0a89b; font-size: 12px; line-height: 1.5; }
-.startup-status { margin: 9px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
-.startup-status:empty { margin: 0; }
 dialog { width: calc(100% - 32px); max-width: 440px; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 24px 80px #0009; }
 dialog::backdrop { background: #070c09bb; }
 .settings-card { padding: 28px; }

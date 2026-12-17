@@ -1,18 +1,28 @@
 name = "gather-event-creator"
 main = "index.js"
 compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat", "fetch_redirect_error"]
+account_id = "a2d9347e8510c2afd356f0097c3164fe"
+workers_dev = true
+preview_urls = false
 
 [vars]
 # The published GitHub Pages frontend; the local development server uses its own settings.
 ALLOWED_ORIGINS = "https://prasunshrestha.github.io"
+GEMINI_DAILY_CAP = "100"
+
+[[d1_databases]]
+binding = "QUOTA_DB"
+database_name = "gather-gemini-quota"
+database_id = "ca1691d7-1ad4-45a2-b339-a39330941379"
 
 # Approximate per-IP and total limits per Cloudflare location.
 [[ratelimits]]
 name = "IP_LIMITER"
 namespace_id = "10981301"
-simple = { limit = 5, period = 60 }
+simple = { limit = 4, period = 60 }
 
 [[ratelimits]]
 name = "GLOBAL_LIMITER"
 namespace_id = "10981302"
-simple = { limit = 20, period = 60 }
+simple = { limit = 12, period = 60 }

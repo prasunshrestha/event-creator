@@ -19,6 +19,10 @@ const reserve = `
   RETURNING requests
 `;
 
+export function reserveDailySlot(db, day, cap) {
+  return db.prepare(reserve).bind(day, cap).first();
+}
+
 const reply = (status, body) => Response.json(body, {status, headers: {'Cache-Control': 'no-store'}});
 
 export default {
@@ -44,7 +48,7 @@ export default {
 
     try {
       const day = geminiQuotaDay();
-      const row = await env.QUOTA_DB.prepare(reserve).bind(day, cap).first();
+      const row = await reserveDailySlot(env.QUOTA_DB, day, cap);
       if (row === null) return reply(429, {error: 'daily_limit', day});
       return reply(200, {reserved: true, day});
     } catch {

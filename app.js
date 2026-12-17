@@ -1,5 +1,5 @@
 import { buildCalendar, formatEventTime, parseEventDate, parseEventTime } from './calendar.js?v=am-pm';
-import { API_BASE, TURNSTILE_SITE_KEY } from './config.js?v=turnstile';
+import { API_BASE, TURNSTILE_SITE_KEY } from './config.js?v=edge';
 import { createTimeZonePicker } from './time-zones.js';
 const $ = selector => document.querySelector(selector);
 const form = $('#event-form');
@@ -8,11 +8,7 @@ const zoneHint = 'Try Kathmandu, Eastern Time, or Pacific Time.';
 let images = []; let selectedPlace = null;
 let imagePreparation;
 const inputStatus = $('#input-status');
-const startupStatus = $('#startup-status');
 const localPreview = location.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(location.hostname) && location.port === '8000';
-const usesRenderHealthCheck = !localPreview && Boolean(API_BASE);
-let backendStartup;
-let backendReadyUntil = 0;
 let verificationInProgress = false;
 let turnstileScript;
 function loadTurnstile() {
@@ -66,15 +62,29 @@ async function verificationToken() {
     verificationInProgress = false;
   }
 }
-async function api(path, payload, ready = Promise.resolve(true)) {
+async function api(path, payload) {
   const token = await verificationToken();
-  if (!await ready) return null;
   const base = localPreview ? '' : API_BASE;
+  let headers;
+  let body;
+  if (path === '/extract') {
+    headers = {'X-Turnstile-Token': token};
+    const files = payload.images.map(image => image.blob);
+    const metadata = new TextEncoder().encode(JSON.stringify({
+      text: payload.text, today: payload.today, images: files.map(({type, size}) => ({type, size})),
+    }));
+    const prefix = new DataView(new ArrayBuffer(4));
+    prefix.setUint32(0, metadata.byteLength);
+    body = new Blob([prefix, metadata, ...files], {type:'application/octet-stream'});
+  } else {
+    headers = {'Content-Type': 'application/json'};
+    body = JSON.stringify({...payload, turnstileToken: token});
+  }
   const signal = AbortSignal.timeout(50_000);
   let response;
   let result;
   try {
-    response = await fetch(base + path, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,turnstileToken:token}),signal});
+    response = await fetch(base + path, {method:'POST', headers, body, signal});
     result = await response.json().catch(() => null);
   } catch {
     // Use the same short message for server and connection errors.
@@ -85,54 +95,10 @@ async function api(path, payload, ready = Promise.resolve(true)) {
   throw new Error(path === '/extract' ? 'Couldn’t find event details. Try again.' : 'Couldn’t find locations. Try again.');
 }
 
-async function checkBackend() {
-  const deadline = Date.now() + 90_000;
-  while (Date.now() < deadline) {
-    try {
-      const timeout = Math.min(20_000, deadline - Date.now());
-      if (timeout <= 0) break;
-      const response = await fetch(`${API_BASE}/health`, {cache: 'no-store', signal: AbortSignal.timeout(timeout)});
-      if (response.ok && (await response.json()).ready === true) return true;
-    } catch {
-      // Render may serve a temporary loading page while the process starts.
-    }
-    const pause = Math.min(2_000, deadline - Date.now());
-    if (pause > 0) await new Promise(resolve => setTimeout(resolve, pause));
-  }
-  return false;
+function preloadVerification() {
+  if (!localPreview && API_BASE && TURNSTILE_SITE_KEY) void loadTurnstile().catch(() => {});
 }
-
-function prepareBackend() {
-  if (!usesRenderHealthCheck || Date.now() < backendReadyUntil) return Promise.resolve(true);
-  if (backendStartup) return backendStartup;
-
-  startupStatus.textContent = '';
-  const notice = setTimeout(() => {
-    startupStatus.textContent = 'Getting ready. This can take about a minute.';
-  }, 800);
-
-  backendStartup = checkBackend().then(ready => {
-    if (ready) backendReadyUntil = Date.now() + 60_000;
-    startupStatus.textContent = ready ? '' : 'Still getting ready. Try again in a moment.';
-    return ready;
-  }).finally(() => {
-    clearTimeout(notice);
-    backendStartup = undefined;
-  });
-  return backendStartup;
-}
-
-// Wake the free service with a health check as the page opens.
-void prepareBackend();
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) void prepareBackend();
-});
-
-function prepareExtraction() {
-  void prepareBackend();
-  if (usesRenderHealthCheck && TURNSTILE_SITE_KEY) void loadTurnstile().catch(() => {});
-}
-$('#source-text').addEventListener('input', prepareExtraction);
+$('#source-text').addEventListener('input', preloadVerification);
 
 function renderImages() {
   const host = $('#attachments'); host.replaceChildren();
@@ -161,23 +127,17 @@ async function prepareFiles(added) {
   if (added.some(file => !['image/png','image/jpeg','image/webp','image/gif'].includes(file.type))) { inputStatus.textContent = 'Please use PNG, JPG, WEBP, or GIF images.'; return; }
   if (images.reduce((sum, item) => sum + item.size, 0) + added.reduce((sum, file) => sum + file.size, 0) > 5_500_000) { inputStatus.textContent = 'Images must total less than 5.5 MB.'; return; }
   try {
-    const read = async file => {
-      const image = await compactScreenshot(file);
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve({name:file.name || 'Pasted image',type:image.type,size:image.size,data:reader.result.split(',')[1]});
-        reader.onerror = reject;
-        reader.readAsDataURL(image);
-      });
-    };
-    images.push(...await Promise.all(added.map(read))); inputStatus.textContent = ''; renderImages();
+    const prepared = await Promise.all(added.map(compactScreenshot));
+    images.push(...prepared.map((blob, index) => ({name:added[index].name || 'Pasted image', size:blob.size, blob})));
+    inputStatus.textContent = '';
+    renderImages();
   } catch { inputStatus.textContent = 'Could not read that image. Please try again.'; }
 }
 
 function addFiles(files) {
   const added = [...files].filter(Boolean);
   if (!added.length) return;
-  prepareExtraction();
+  preloadVerification();
   const batch = (imagePreparation ?? Promise.resolve()).then(() => prepareFiles(added));
   imagePreparation = batch;
   void batch.finally(() => { if (imagePreparation === batch) imagePreparation = undefined; });
@@ -234,16 +194,13 @@ $('#extract').addEventListener('click', async () => {
   button.disabled = true;
   button.textContent = 'Finding event details…';
   try {
-    const ready = prepareBackend();
     if (imagePreparation) await imagePreparation;
     if (!text.trim() && !images.length) {
       if (!inputStatus.textContent) inputStatus.textContent = 'Paste some details or add an image first.';
       return;
     }
-    const payload = {text, images:images.map(({type,data})=>({type,data})), today:localDate()};
-    const result = await api('/extract', payload, ready);
-    if (!result) return;
-    const {event} = result;
+    const payload = {text, images, today:localDate()};
+    const {event} = await api('/extract', payload);
     for (const key of ['title', ...temporalFields, 'location', 'notes']) {
       setFieldValue(form.elements[key], typeof event[key] === 'string' ? event[key] : '');
     }
