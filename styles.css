@@ -63,8 +63,15 @@ textarea:focus, input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px
 label:not(.check) { display: block; margin: 14px 0; color: #c7d6c8; font-size: 11px; font-weight: 700; }
 label input, label textarea { display: block; margin-top: 7px; font-weight: 400; }
 label small { color: var(--muted); font-size: 10px; font-weight: 400; }
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.form-grid {
+  --field-min-width: 8rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--field-min-width)), 1fr));
+  gap: 12px;
+}
+.date-fields { --field-min-width: 10rem; }
 .form-grid label { margin-bottom: 0; }
+.form-grid input { min-inline-size: 0; }
 .check { display: flex; align-items: center; gap: 8px; margin-top: 15px; color: #c7d6c8; font-size: 12px; }
 .check input { width: auto; margin: 0; accent-color: var(--accent); }
 .hint { margin: 6px 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
