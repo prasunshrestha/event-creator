@@ -1,6 +1,6 @@
 import { buildCalendar, formatEventTime, parseEventDate, parseEventTime } from './calendar.js?v=share-1';
 import { API_BASE, TURNSTILE_SITE_KEY } from './config.js?v=edge';
-import { createShareLink, eventFragment, readShareLink } from './share.js?v=share-1';
+import { createShareLink, eventFragment, readShareLink, shareLifetime } from './share.js?v=share-2';
 import { createTimeZonePicker, timeZoneLabel } from './time-zones.js?v=share-1';
 const $ = selector => document.querySelector(selector);
 const form = $('#event-form');
@@ -334,7 +334,10 @@ function sharedSchedule(event) {
   return `${when}\n${timeZoneLabel(event.timeZone)}`;
 }
 
+let sharedExpiryTimer;
+
 function renderSharedEvent() {
+  clearTimeout(sharedExpiryTimer);
   const showingShare = location.hash.startsWith(eventFragment);
   $('#creator').hidden = showingShare;
   $('#shared-event').hidden = !showingShare;
@@ -347,8 +350,22 @@ function renderSharedEvent() {
   const notes = $('#shared-notes');
   const download = $('#shared-download');
   const status = $('#shared-status');
+  function showUnavailable(message) {
+    title.textContent = 'Shared event';
+    for (const field of [schedule, place, notes]) {
+      field.textContent = '';
+      field.hidden = true;
+    }
+    download.hidden = true;
+    download.onclick = null;
+    status.textContent = message;
+  }
   try {
-    const {event, uid, createdAt} = readShareLink(location.hash);
+    const {event, uid, createdAt, expiresAt, expired} = readShareLink(location.hash);
+    if (expired) {
+      showUnavailable('This event link has expired.');
+      return;
+    }
     const calendar = buildCalendar(event, createdAt, uid);
     document.title = `${event.title} — Patro`;
     title.textContent = event.title;
@@ -360,14 +377,18 @@ function renderSharedEvent() {
     notes.hidden = !event.notes;
     status.textContent = '';
     download.hidden = false;
-    download.onclick = () => downloadCalendar(calendar);
+    download.onclick = () => {
+      if (Date.now() >= expiresAt) renderSharedEvent();
+      else downloadCalendar(calendar);
+    };
+    sharedExpiryTimer = setTimeout(renderSharedEvent, Math.min(shareLifetime, Math.max(0, expiresAt - Date.now())));
   } catch {
-    title.textContent = 'Shared event';
-    schedule.hidden = place.hidden = notes.hidden = download.hidden = true;
-    download.onclick = null;
-    status.textContent = 'This event link is invalid or incomplete.';
+    showUnavailable('This event link is invalid or incomplete.');
   }
 }
 
 window.addEventListener('hashchange', renderSharedEvent);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && location.hash.startsWith(eventFragment)) renderSharedEvent();
+});
 renderSharedEvent();
