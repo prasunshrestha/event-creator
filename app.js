@@ -7,7 +7,11 @@ const timeZonePicker = createTimeZonePicker($('#zone-search'), form.elements.tim
 const zoneHint = 'Try Kathmandu, Eastern Time, or Pacific Time.';
 let images = []; let selectedPlace = null;
 const inputStatus = $('#input-status');
+const startupStatus = $('#startup-status');
 const localPreview = location.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(location.hostname) && location.port === '8000';
+const usesRenderHealthCheck = !localPreview && Boolean(API_BASE) && !TURNSTILE_SITE_KEY;
+let backendStartup;
+let backendReadyUntil = 0;
 let verificationInProgress = false;
 let turnstileScript;
 function loadTurnstile() {
@@ -59,26 +63,46 @@ async function api(path, payload) {
   return result;
 }
 
-async function waitForBackend(button) {
-  if (localPreview || !API_BASE || TURNSTILE_SITE_KEY) return;
-
-  // The free Render service can be asleep. Wait for it before sending the event.
+async function checkBackend() {
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(`${API_BASE}/health`, {signal: AbortSignal.timeout(5_000)});
-      if (response.ok && (await response.json()).ready) {
-        button.textContent = 'Extracting event details…';
-        return;
-      }
+      const timeout = Math.min(8_000, deadline - Date.now());
+      if (timeout <= 0) break;
+      const response = await fetch(`${API_BASE}/health`, {cache: 'no-store', signal: AbortSignal.timeout(timeout)});
+      if (response.ok && (await response.json()).ready === true) return true;
     } catch {
       // Render may serve a temporary loading page while the process starts.
     }
-    button.textContent = 'Starting extraction service…';
-    await new Promise(resolve => setTimeout(resolve, 3_000));
+    const pause = Math.min(3_000, deadline - Date.now());
+    if (pause > 0) await new Promise(resolve => setTimeout(resolve, pause));
   }
-  throw new Error('The extraction service is still starting. Try again shortly.');
+  return false;
 }
+
+function prepareBackend() {
+  if (!usesRenderHealthCheck || Date.now() < backendReadyUntil) return Promise.resolve(true);
+  if (backendStartup) return backendStartup;
+
+  startupStatus.textContent = '';
+  const notice = setTimeout(() => {
+    startupStatus.textContent = 'The extraction service is waking up. This can take about a minute. You can add event details while you wait.';
+  }, 800);
+
+  backendStartup = checkBackend().then(ready => {
+    if (ready) backendReadyUntil = Date.now() + 60_000;
+    startupStatus.textContent = ready ? '' : 'The extraction service hasn’t responded yet. Select Find event details to try again.';
+    return ready;
+  }).finally(() => {
+    clearTimeout(notice);
+    backendStartup = undefined;
+  });
+  return backendStartup;
+}
+
+// Wake the free service with a health check as the page opens.
+void prepareBackend();
+
 function renderImages() {
   const host = $('#attachments'); host.replaceChildren();
   images.forEach((image, index) => { const tag = document.createElement('span'); tag.className = 'attachment'; tag.textContent = image.name; const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×'; remove.setAttribute('aria-label',`Remove ${image.name}`); remove.onclick = () => { images.splice(index,1); renderImages(); }; tag.append(remove); host.append(tag); });
@@ -109,10 +133,15 @@ form.elements.allDay.addEventListener('change',setAllDay);
 $('#extract').addEventListener('click', async () => {
   inputStatus.textContent = ''; const text = $('#source-text').value;
   if (!text.trim() && !images.length) { inputStatus.textContent = 'Paste some details or add an image first.'; return; }
-  const button = $('#extract'); button.disabled = true; button.textContent = 'Extracting event details…';
+  const payload = {text, images:images.map(({type,data})=>({type,data})), today:localDate()};
+  const button = $('#extract');
+  button.disabled = true;
   try {
-    await waitForBackend(button);
-    const {event} = await api('/extract',{text,images:images.map(({type,data})=>({type,data})),today:localDate()});
+    const ready = prepareBackend();
+    if (backendStartup) button.textContent = 'Waiting for the service…';
+    if (!await ready) return;
+    button.textContent = 'Extracting event details…';
+    const {event} = await api('/extract',payload);
     for (const key of ['title','startDate','endDate','startTime','endTime','location','notes']) form.elements[key].value = typeof event[key] === 'string' ? event[key] : '';
     timeZonePicker.set(typeof event.timeZone === 'string' ? event.timeZone : '');
     form.elements.allDay.checked = event.allDay === true; setAllDay();
