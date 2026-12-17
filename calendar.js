@@ -45,6 +45,14 @@ export function parseEventTime(value) {
   return `${pad(hour24)}:${minutes ?? '00'}`;
 }
 
+export function formatEventTime(value) {
+  const time = parseEventTime(value);
+  if (!time) return value;
+  const [hours, minutes] = time.split(':');
+  const hour = Number(hours);
+  return `${hour % 12 || 12}:${minutes} ${hour < 12 ? 'AM' : 'PM'}`;
+}
+
 export function localToUtc(date, time, zone) {
   const target = dateParts(date, time);
   let formatter;

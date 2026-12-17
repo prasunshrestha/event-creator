@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildCalendar,localToUtc,parseEventDate,parseEventTime} from '../calendar.js';
+import {buildCalendar,formatEventTime,localToUtc,parseEventDate,parseEventTime} from '../calendar.js';
 
 test('parses named and relative dates and rejects invalid or ambiguous dates', () => {
   const today = '2026-12-31';
@@ -24,6 +24,17 @@ test('normalizes typed 12-hour and 24-hour times and rejects incomplete times', 
   for (const invalid of ['8', '0pm', '13pm', '8:60pm', '24:00', '8:3pm']) {
     assert.equal(parseEventTime(invalid), '');
   }
+});
+
+test('displays editable times in AM/PM and preserves their export values', () => {
+  for (const [time, display] of [
+    ['00:00', '12:00 AM'], ['08:05', '8:05 AM'], ['12:00', '12:00 PM'], ['20:30', '8:30 PM'],
+  ]) {
+    assert.equal(formatEventTime(time), display);
+    assert.equal(parseEventTime(display), time);
+  }
+  assert.equal(formatEventTime('8pm'), '8:00 PM');
+  assert.equal(formatEventTime(''), '');
 });
 
 test('typed dates and times export in the selected event time zone', () => {

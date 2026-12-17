@@ -1,4 +1,4 @@
-import { buildCalendar, parseEventDate, parseEventTime } from './calendar.js?v=typed-dates';
+import { buildCalendar, formatEventTime, parseEventDate, parseEventTime } from './calendar.js?v=am-pm';
 import { API_BASE, TURNSTILE_SITE_KEY } from './config.js?v=turnstile';
 import { createTimeZonePicker } from './time-zones.js';
 const $ = selector => document.querySelector(selector);
@@ -39,8 +39,7 @@ function loadTurnstile() {
 }
 async function verificationToken() {
   if (localPreview) return '';
-  if (!API_BASE) throw new Error('The service is not configured yet.');
-  if (!TURNSTILE_SITE_KEY) throw new Error('The verification service is not configured.');
+  if (!API_BASE || !TURNSTILE_SITE_KEY) throw new Error('Couldn’t find event details right now. Try again later.');
   if (verificationInProgress) throw new Error('Please wait for the current request to finish.');
   verificationInProgress = true;
   let widget;
@@ -67,23 +66,23 @@ async function verificationToken() {
     verificationInProgress = false;
   }
 }
-async function api(path, payload, button, ready = Promise.resolve(true)) {
-  if (button && !localPreview) button.textContent = 'Verifying…';
+async function api(path, payload, ready = Promise.resolve(true)) {
   const token = await verificationToken();
-  if (button && backendStartup) button.textContent = 'Waiting for Render…';
   if (!await ready) return null;
-  if (button) button.textContent = 'Extracting event details…';
   const base = localPreview ? '' : API_BASE;
   const signal = AbortSignal.timeout(50_000);
+  let response;
+  let result;
   try {
-    const response = await fetch(base + path, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,turnstileToken:token}),signal});
-    const result = await response.json().catch(() => null);
-    if (!response.ok || !result) throw new Error(result?.error || 'The service couldn’t finish the request. Try again.');
-    return result;
-  } catch (error) {
-    if (signal.aborted) throw new Error('The request timed out. Try again.');
-    throw error;
+    response = await fetch(base + path, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,turnstileToken:token}),signal});
+    result = await response.json().catch(() => null);
+  } catch {
+    // Use the same short message for server and connection errors.
   }
+  if (signal.aborted || response?.status === 504) throw new Error('This took too long. Try again.');
+  if (response?.ok && result) return result;
+  if (response?.status < 500 && result?.error) throw new Error(result.error);
+  throw new Error(path === '/extract' ? 'Couldn’t find event details. Try again.' : 'Couldn’t find locations. Try again.');
 }
 
 async function checkBackend() {
@@ -109,12 +108,12 @@ function prepareBackend() {
 
   startupStatus.textContent = '';
   const notice = setTimeout(() => {
-    startupStatus.textContent = 'Render is starting the extraction service. This usually takes about a minute.';
+    startupStatus.textContent = 'Getting ready. This can take about a minute.';
   }, 800);
 
   backendStartup = checkBackend().then(ready => {
     if (ready) backendReadyUntil = Date.now() + 60_000;
-    startupStatus.textContent = ready ? '' : 'Render didn’t start within 90 seconds. Select Find event details to try again.';
+    startupStatus.textContent = ready ? '' : 'Still getting ready. Try again in a moment.';
     return ready;
   }).finally(() => {
     clearTimeout(notice);
@@ -198,6 +197,10 @@ function parseTemporalField(field) {
   return dateFields.includes(field.name) ? parseEventDate(field.value, localDate()) : parseEventTime(field.value);
 }
 
+function setFieldValue(field, value) {
+  field.value = timeFields.includes(field.name) ? formatEventTime(value) : value;
+}
+
 for (const name of temporalFields) {
   const field = form.elements[name];
   const picker = field.parentElement.querySelector('.native-picker');
@@ -206,7 +209,7 @@ for (const name of temporalFields) {
   field.addEventListener('input', () => field.removeAttribute('aria-invalid'));
   field.addEventListener('blur', () => {
     const value = parseTemporalField(field);
-    if (value) field.value = value;
+    if (value) setFieldValue(field, value);
   });
   button.addEventListener('click', () => {
     picker.value = parseTemporalField(field);
@@ -214,7 +217,7 @@ for (const name of temporalFields) {
     catch { field.focus(); }
   });
   picker.addEventListener('change', () => {
-    field.value = picker.value;
+    setFieldValue(field, picker.value);
     field.removeAttribute('aria-invalid');
   });
 }
@@ -229,21 +232,21 @@ $('#extract').addEventListener('click', async () => {
   inputStatus.textContent = ''; const text = $('#source-text').value;
   const button = $('#extract');
   button.disabled = true;
+  button.textContent = 'Finding event details…';
   try {
     const ready = prepareBackend();
-    if (imagePreparation) {
-      button.textContent = 'Preparing images…';
-      await imagePreparation;
-    }
+    if (imagePreparation) await imagePreparation;
     if (!text.trim() && !images.length) {
       if (!inputStatus.textContent) inputStatus.textContent = 'Paste some details or add an image first.';
       return;
     }
     const payload = {text, images:images.map(({type,data})=>({type,data})), today:localDate()};
-    const result = await api('/extract', payload, button, ready);
+    const result = await api('/extract', payload, ready);
     if (!result) return;
     const {event} = result;
-    for (const key of ['title','startDate','endDate','startTime','endTime','location','notes']) form.elements[key].value = typeof event[key] === 'string' ? event[key] : '';
+    for (const key of ['title', ...temporalFields, 'location', 'notes']) {
+      setFieldValue(form.elements[key], typeof event[key] === 'string' ? event[key] : '');
+    }
     for (const name of temporalFields) form.elements[name].removeAttribute('aria-invalid');
     const eventZone = typeof event.timeZone === 'string' ? event.timeZone.trim() : '';
     timeZonePicker.set(eventZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -254,7 +257,7 @@ $('#extract').addEventListener('click', async () => {
     $('#zone-hint').textContent = !eventZone && form.elements.timeZone.value
       ? 'Defaults to your device’s time zone when the event doesn’t specify one.'
       : zoneHint;
-  } catch (error) { inputStatus.textContent = error.message || 'Could not reach the extraction service.'; }
+  } catch (error) { inputStatus.textContent = error.message || 'Couldn’t find event details. Try again.'; }
   finally { button.disabled = false; button.innerHTML = 'Find event details <span>↗</span>'; }
 });
 form.elements.location.addEventListener('input', () => { selectedPlace = null; $('#location-state').textContent = 'Not verified'; $('#places').replaceChildren(); });
@@ -278,6 +281,7 @@ form.addEventListener('submit', e => {
   e.preventDefault();
   const allDay = form.elements.allDay.checked;
   const status = $('#form-status');
+  const parsedFields = {};
   for (const name of allDay ? dateFields : temporalFields) {
     const field = form.elements[name];
     const value = parseTemporalField(field);
@@ -286,18 +290,19 @@ form.addEventListener('submit', e => {
       status.style.color = '';
       status.textContent = dateFields.includes(name)
         ? 'Enter a date like Dec 20, 2026 or tomorrow.'
-        : 'Enter a time like 8pm or 20:00.';
+        : 'Enter a time like 8 PM or 9:30 AM.';
       field.focus();
       return;
     }
-    field.value = value;
+    parsedFields[name] = value;
+    setFieldValue(field, value);
   }
   if (!allDay && !timeZonePicker.validate()) {
     $('#form-status').style.color = '';
     $('#form-status').textContent = 'Choose an event time zone from the list.';
     return;
   }
-  const values = Object.fromEntries(new FormData(form).entries()); values.allDay = allDay;
+  const values = {...Object.fromEntries(new FormData(form).entries()), ...parsedFields, allDay};
   if (selectedPlace?.url) values.notes = [values.notes, `Google Maps: ${selectedPlace.url}`].filter(Boolean).join('\n\n');
   try { const content = buildCalendar(values); const url = URL.createObjectURL(new Blob([content],{type:'text/calendar;charset=utf-8'})); const a = document.createElement('a'); a.href = url; a.download = 'gather-event.ics'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url),1000); $('#form-status').style.color = '#a7d5b1'; $('#form-status').textContent = 'Downloaded. Open the file to add it to Apple Calendar.'; }
   catch (error) { $('#form-status').style.color = ''; $('#form-status').textContent = error.message; }
