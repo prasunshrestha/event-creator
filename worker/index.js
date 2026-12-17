@@ -1,6 +1,7 @@
 import {Buffer} from 'node:buffer';
 import {validTurnstileToken, verifyTurnstile} from './turnstile.js';
 import {reserveGeminiInD1} from '../gemini-budget.js';
+import {createSharedEvent, openSharedEvent} from './share-links.js';
 
 const schema = {
   type: 'OBJECT', properties: {
@@ -9,6 +10,7 @@ const schema = {
   }, required:['foundEvent','title','startDate','endDate','startTime','endTime','timeZone','location','notes','allDay','warnings']
 };
 const requestLimit = 8_000_000;
+const shareRequestLimit = 24_000;
 const imageLimit = 5_500_000;
 const imageSignatures = new Map([
   ['image/jpeg', [[0xff, 0xd8, 0xff]]],
@@ -23,12 +25,12 @@ const eventInstructions = `Extract one concrete calendar event, appointment, or 
 const decoder = new TextDecoder();
 const json = (data, status, headers) => new Response(JSON.stringify(data), {status, headers:{...headers,'Content-Type':'application/json','Cache-Control':'no-store'}});
 
-function boundBody(request, length) {
-  if (length || !request.body) return request;
+function boundBody(request, length, limit = requestLimit) {
+  if ((length && limit === requestLimit) || !request.body) return request;
   let size = 0;
   const body = request.body.pipeThrough(new TransformStream({transform(chunk, controller) {
     size += chunk.byteLength;
-    if (size > requestLimit) controller.error(new RangeError(requestTooLarge));
+    if (size > limit) controller.error(new RangeError(requestTooLarge));
     else controller.enqueue(chunk);
   }}));
   return new Response(body, {headers: request.headers});
@@ -114,16 +116,27 @@ export async function handleRequest(request, env, verify = protect, reserveGemin
   }
   if (request.method !== 'POST') return json({error:'Method not allowed.'},405,cors);
   if (!origin || !allowed.includes(origin)) return json({error:'Origin not allowed.'},403,cors);
+  const path = new URL(request.url).pathname;
+  if (!['/extract','/places','/shares','/shares/read'].includes(path)) return json({error:'Not found.'},404,cors);
+  const isShare = path === '/shares' || path === '/shares/read';
+  const limit = isShare ? shareRequestLimit : requestLimit;
+  const tooLarge = isShare ? 'This share request is too large.' : requestTooLarge;
   const length = Number(request.headers.get('Content-Length') || 0);
-  if (length > requestLimit) return json({error:requestTooLarge},413,cors);
+  if (length > limit) return json({error:tooLarge},413,cors);
   try {
-    const path = new URL(request.url).pathname;
-    if (!['/extract','/places'].includes(path)) return json({error:'Not found.'},404,cors);
     const binary = path === '/extract' && request.headers.get('Content-Type') === 'application/octet-stream';
-    let body = binary ? {turnstileToken:request.headers.get('X-Turnstile-Token')} : await boundBody(request, length).json();
+    let body = binary ? {turnstileToken:request.headers.get('X-Turnstile-Token')} : await boundBody(request, length, limit).json();
+    if (path === '/shares/read') {
+      const result = await openSharedEvent(body?.token, env.SHARE_LINK_KEY);
+      return json(result.body, result.status, cors);
+    }
     const verificationStarted = performance.now();
     const failure = await verify(request, env, body, origin);
     if (failure) return json({error:failure.error},failure.status,cors);
+    if (path === '/shares') {
+      const result = await createSharedEvent(body, env.SHARE_LINK_KEY);
+      return json(result.body, result.status, cors);
+    }
     const verified = performance.now();
     if (path === '/extract') {
       if (!env.GEMINI_API_KEY) return json({error:'Gemini API key is not configured on the Worker.'},503,cors);
@@ -171,7 +184,7 @@ export async function handleRequest(request, env, verify = protect, reserveGemin
     }
     return json({error:'Not found.'},404,cors);
   } catch (error) {
-    if (error instanceof RangeError && error.message === requestTooLarge) return json({error:requestTooLarge},413,cors);
+    if (error instanceof RangeError && error.message === requestTooLarge) return json({error:tooLarge},413,cors);
     return json({error: error instanceof SyntaxError ? 'Invalid request or provider response.' : (error.message || 'Request failed.')},400,cors);
   }
 }

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#111714">
   <title>Patro — event creator</title>
-  <link rel="stylesheet" href="styles.css?v=share-1">
+  <link rel="stylesheet" href="styles.css?v=secure-share">
 </head>
 <body>
   <header class="topbar"><a class="brand" href="." aria-label="Patro home"><span class="brand-icon" aria-hidden="true"></span>Patro<span class="brand-dot">.</span></a></header>
@@ -27,6 +27,7 @@
               <div class="temporal-control">
                 <input id="start-date" name="startDate" placeholder="e.g. tomorrow" autocomplete="off" required>
                 <input class="native-picker" type="date" aria-label="Start date picker" tabindex="-1">
+                <span class="picker-label" aria-hidden="true">Pick</span>
                 <button class="picker-button" type="button" aria-label="Pick start date" hidden>Pick</button>
               </div>
             </div>
@@ -35,6 +36,7 @@
               <div class="temporal-control">
                 <input id="end-date" name="endDate" placeholder="e.g. Dec 20" autocomplete="off" required>
                 <input class="native-picker" type="date" aria-label="End date picker" tabindex="-1">
+                <span class="picker-label" aria-hidden="true">Pick</span>
                 <button class="picker-button" type="button" aria-label="Pick end date" hidden>Pick</button>
               </div>
             </div>
@@ -46,6 +48,7 @@
               <div class="temporal-control">
                 <input id="start-time" name="startTime" placeholder="e.g. 8 PM" autocomplete="off">
                 <input class="native-picker" type="time" aria-label="Start time picker" tabindex="-1">
+                <span class="picker-label" aria-hidden="true">Pick</span>
                 <button class="picker-button" type="button" aria-label="Pick start time" hidden>Pick</button>
               </div>
             </div>
@@ -54,6 +57,7 @@
               <div class="temporal-control">
                 <input id="end-time" name="endTime" placeholder="e.g. 9:30 PM" autocomplete="off">
                 <input class="native-picker" type="time" aria-label="End time picker" tabindex="-1">
+                <span class="picker-label" aria-hidden="true">Pick</span>
                 <button class="picker-button" type="button" aria-label="Pick end time" hidden>Pick</button>
               </div>
             </div>
@@ -76,6 +80,7 @@
             <button class="primary" type="submit">Download .ics</button>
             <button class="secondary" id="share-event" type="submit">Share</button>
           </div>
+          <div class="verification" id="share-verification"></div>
           <p class="status" id="form-status" role="status"></p>
         </form>
       </section>
@@ -100,8 +105,9 @@
       <label class="sr-only" for="share-url">Event link</label>
       <input id="share-url" type="url" readonly>
       <button class="primary" id="copy-share" type="button">Copy link</button>
+      <button class="secondary" id="send-share" type="button" hidden>Share link</button>
       <p class="status" id="share-status" role="status"></p>
     </div>
   </dialog>
-  <script type="module" src="app.js?v=share-2"></script>
+  <script type="module" src="app.js?v=secure-share"></script>
 </body></html>

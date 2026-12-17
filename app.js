@@ -1,6 +1,6 @@
 import { buildCalendar, formatEventTime, parseEventDate, parseEventTime } from './calendar.js?v=share-1';
 import { API_BASE, TURNSTILE_SITE_KEY } from './config.js?v=edge';
-import { createShareLink, eventFragment, readShareLink, shareLifetime } from './share.js?v=share-2';
+import { createShareLink, eventFragment, expiredShareLink, invalidShareLink, isShareToken, readLegacyShareLink, sharedEvent, shareFragment, shareLifetime } from './share.js?v=secure-share';
 import { createTimeZonePicker, timeZoneLabel } from './time-zones.js?v=share-1';
 const $ = selector => document.querySelector(selector);
 const form = $('#event-form');
@@ -35,7 +35,7 @@ function loadTurnstile() {
   });
   return turnstileScript;
 }
-async function verificationToken() {
+async function verificationToken(selector) {
   if (localPreview) return '';
   if (!API_BASE || !TURNSTILE_SITE_KEY) throw new Error('Couldn’t find event details right now. Try again later.');
   if (verificationInProgress) throw new Error('Please wait for the current request to finish.');
@@ -44,7 +44,7 @@ async function verificationToken() {
   try {
     await loadTurnstile();
     return await new Promise((resolve, reject) => {
-      const container = $('#verification');
+      const container = $(selector);
       const timer = setTimeout(() => reject(new Error('Verification timed out. Please try again.')), 120000);
       const done = callback => value => { clearTimeout(timer); callback(value); };
       try {
@@ -56,7 +56,7 @@ async function verificationToken() {
           'expired-callback': done(() => reject(new Error('Verification expired. Please try again.'))),
           'timeout-callback': done(() => reject(new Error('Verification timed out. Please try again.')))
         });
-        window.turnstile.execute('#verification');
+        window.turnstile.execute(selector);
       } catch { clearTimeout(timer); reject(new Error('Verification could not start. Please try again.')); }
     });
   } finally {
@@ -65,7 +65,7 @@ async function verificationToken() {
   }
 }
 async function api(path, payload) {
-  const token = await verificationToken();
+  const token = await verificationToken(path === '/shares' ? '#share-verification' : '#verification');
   const base = localPreview ? '' : API_BASE;
   let headers;
   let body;
@@ -94,6 +94,7 @@ async function api(path, payload) {
   if (signal.aborted || response?.status === 504) throw new Error('This took too long. Try again.');
   if (response?.ok && result) return result;
   if (response?.status < 500 && result?.error) throw new Error(result.error);
+  if (path === '/shares') throw new Error('Couldn’t create a link. Try again.');
   throw new Error(path === '/extract' ? 'Couldn’t find event details. Try again.' : 'Couldn’t find locations. Try again.');
 }
 
@@ -161,14 +162,30 @@ function parseTemporalField(field) {
 
 function setFieldValue(field, value) {
   field.value = timeFields.includes(field.name) ? formatEventTime(value) : value;
+  if (temporalFields.includes(field.name)) {
+    field.parentElement.querySelector('.native-picker').value = parseTemporalField(field);
+  }
 }
 
+const touchPicker = matchMedia('(any-pointer: coarse)');
 for (const name of temporalFields) {
   const field = form.elements[name];
-  const picker = field.parentElement.querySelector('.native-picker');
-  const button = field.parentElement.querySelector('.picker-button');
-  button.hidden = typeof picker.showPicker !== 'function';
-  field.addEventListener('input', () => field.removeAttribute('aria-invalid'));
+  const control = field.parentElement;
+  const picker = control.querySelector('.native-picker');
+  const button = control.querySelector('.picker-button');
+  function setPickerMode() {
+    const direct = touchPicker.matches || typeof picker.showPicker !== 'function';
+    control.classList.toggle('direct-picker', direct);
+    button.hidden = direct;
+    picker.tabIndex = direct ? 0 : -1;
+    picker.setAttribute('aria-hidden', String(!direct));
+  }
+  setPickerMode();
+  touchPicker.addEventListener('change', setPickerMode);
+  field.addEventListener('input', () => {
+    field.removeAttribute('aria-invalid');
+    picker.value = parseTemporalField(field);
+  });
   field.addEventListener('blur', () => {
     const value = parseTemporalField(field);
     if (value) setFieldValue(field, value);
@@ -253,15 +270,28 @@ function downloadCalendar(content) {
 }
 
 async function shareCalendar(event, identity) {
-  const base = location.protocol === 'https:' ? new URL('.', location.href) : 'https://prasunshrestha.github.io/event-creator/';
-  const url = createShareLink(base, event, identity);
-  if (navigator.share) {
-    try { await navigator.share({title:event.title, url}); return; }
-    catch (error) { if (error.name === 'AbortError') return; }
+  if (localPreview) throw new Error('Open the live Patro site to create a share link.');
+  const button = $('#share-event');
+  button.disabled = true;
+  button.textContent = 'Creating link…';
+  try {
+    const {token} = await api('/shares', {event, ...identity});
+    $('#share-url').value = createShareLink(location.href, token);
+    $('#share-status').textContent = '';
+    const send = $('#send-share');
+    send.hidden = !navigator.share;
+    send.onclick = async () => {
+      try {
+        await navigator.share({title:event.title, url:$('#share-url').value});
+      } catch (error) {
+        if (error.name !== 'AbortError') $('#share-status').textContent = 'Use Copy link to share this event.';
+      }
+    };
+    $('#share-dialog').showModal();
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Share';
   }
-  $('#share-url').value = url;
-  $('#share-status').textContent = '';
-  $('#share-dialog').showModal();
 }
 
 $('#copy-share').addEventListener('click', async () => {
@@ -335,10 +365,38 @@ function sharedSchedule(event) {
 }
 
 let sharedExpiryTimer;
+let sharedRequest;
+let checkSharedExpiry;
 
-function renderSharedEvent() {
+async function readSharedLink(hash, signal) {
+  if (hash.startsWith(eventFragment)) return readLegacyShareLink(hash);
+  const token = hash.slice(shareFragment.length);
+  if (!isShareToken(token)) throw new Error(invalidShareLink);
+
+  const started = Date.now();
+  const unavailable = 'Couldn’t open this event link. Try again.';
+  let response;
+  try {
+    response = await fetch(API_BASE + '/shares/read', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({token}), cache:'no-store', signal,
+    });
+  } catch {
+    throw new Error(unavailable);
+  }
+  if (response.status === 410) return {expired:true};
+  if (response.status === 404) throw new Error(invalidShareLink);
+  if (!response.ok) throw new Error(unavailable);
+  const result = await response.json();
+  if (!Number.isFinite(result.expiresIn) || result.expiresIn > shareLifetime) throw new Error(unavailable);
+  return {...sharedEvent(result), expiresAt:started + result.expiresIn};
+}
+
+async function renderSharedEvent() {
   clearTimeout(sharedExpiryTimer);
-  const showingShare = location.hash.startsWith(eventFragment);
+  sharedRequest?.abort();
+  checkSharedExpiry = undefined;
+  const hash = location.hash;
+  const showingShare = hash.startsWith(shareFragment) || hash.startsWith(eventFragment);
   $('#creator').hidden = showingShare;
   $('#shared-event').hidden = !showingShare;
   document.title = 'Patro — event creator';
@@ -351,6 +409,7 @@ function renderSharedEvent() {
   const download = $('#shared-download');
   const status = $('#shared-status');
   function showUnavailable(message) {
+    document.title = 'Patro — event creator';
     title.textContent = 'Shared event';
     for (const field of [schedule, place, notes]) {
       field.textContent = '';
@@ -360,10 +419,15 @@ function renderSharedEvent() {
     download.onclick = null;
     status.textContent = message;
   }
+  showUnavailable('Opening event…');
+  const request = new AbortController();
+  sharedRequest = request;
+  const timeout = setTimeout(() => request.abort(), 15_000);
   try {
-    const {event, uid, createdAt, expiresAt, expired} = readShareLink(location.hash);
-    if (expired) {
-      showUnavailable('This event link has expired.');
+    const {event, uid, createdAt, expiresAt, expired} = await readSharedLink(hash, request.signal);
+    if (sharedRequest !== request || location.hash !== hash) return;
+    if (expired || Date.now() >= expiresAt) {
+      showUnavailable(expiredShareLink);
       return;
     }
     const calendar = buildCalendar(event, createdAt, uid);
@@ -377,18 +441,26 @@ function renderSharedEvent() {
     notes.hidden = !event.notes;
     status.textContent = '';
     download.hidden = false;
-    download.onclick = () => {
-      if (Date.now() >= expiresAt) renderSharedEvent();
-      else downloadCalendar(calendar);
+    checkSharedExpiry = () => {
+      if (Date.now() < expiresAt) return false;
+      showUnavailable(expiredShareLink);
+      checkSharedExpiry = undefined;
+      return true;
     };
-    sharedExpiryTimer = setTimeout(renderSharedEvent, Math.min(shareLifetime, Math.max(0, expiresAt - Date.now())));
-  } catch {
-    showUnavailable('This event link is invalid or incomplete.');
+    download.onclick = () => {
+      if (!checkSharedExpiry()) downloadCalendar(calendar);
+    };
+    sharedExpiryTimer = setTimeout(checkSharedExpiry, Math.min(shareLifetime, Math.max(0, expiresAt - Date.now())));
+  } catch (error) {
+    if (sharedRequest === request && location.hash === hash) showUnavailable(error.message);
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
 window.addEventListener('hashchange', renderSharedEvent);
+window.addEventListener('pageshow', () => checkSharedExpiry?.());
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && location.hash.startsWith(eventFragment)) renderSharedEvent();
+  if (!document.hidden) checkSharedExpiry?.();
 });
 renderSharedEvent();

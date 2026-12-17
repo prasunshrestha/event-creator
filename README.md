@@ -27,7 +27,9 @@ The Worker rate-limits requests and verifies Turnstile and event input before re
 
 ## Calendar behavior
 
-Timed events are interpreted in the event's IANA time zone and exported as UTC. Ambiguous and nonexistent local times around daylight-saving transitions are rejected. The end date of an all-day event is inclusive in the form. Review the event before downloading or sharing. A share link contains the reviewed event details in its URL fragment. Patro displays the event and its download for 48 hours after sharing. Older links use the calendar file's creation time. Saved links retain their encoded details, and downloaded calendar files remain usable after the link expires.
+Timed events are interpreted in the event's IANA time zone and exported as UTC. Ambiguous and nonexistent local times around daylight-saving transitions are rejected. The end date of an all-day event is inclusive in the form. Review the event before downloading or sharing.
+
+On the published site, the Worker encrypts the reviewed event into the link and stops opening it 48 hours after creation. Sharing uses Turnstile and requires no event storage or Gemini requests. Keep the `SHARE_LINK_KEY` secret stable across deploys. Changing it invalidates every outstanding encrypted link. Previously created `#event=` links still contain their original encoded data. Downloaded calendar files remain usable after links expire.
 
 ## Tests
 
