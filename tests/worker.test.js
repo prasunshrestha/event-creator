@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker from '../worker/index.js';
+import worker, {handleRequest} from '../worker/index.js';
 const limiter = {limit:async()=>({success:true})};
 const env = {ALLOWED_ORIGINS:'https://example.github.io',TURNSTILE_SECRET:'test-secret',IP_LIMITER:limiter,GLOBAL_LIMITER:limiter,GEMINI_API_KEY:'test-key',GOOGLE_MAPS_API_KEY:'test-maps'};
 function request(path, body={}, origin='https://example.github.io') {return new Request('https://worker.example'+path,{method:'POST',headers:{Origin:origin,'CF-Connecting-IP':'192.0.2.1','Content-Type':'application/json'},body:JSON.stringify(body)});}
@@ -30,4 +30,21 @@ test('validates each challenge before calling Gemini and Maps',async()=>{
     const extract=await worker.fetch(request('/extract',payload),env); assert.equal((await extract.json()).event.title,'Dinner'); assert.equal(calls[1][1].headers['x-goog-api-key'],'test-key'); assert.equal(JSON.parse(calls[1][1].body).generationConfig.responseMimeType,'application/json');
     const places=await worker.fetch(request('/places',{query:'Venue',turnstileToken:'second-token'}),env); assert.equal((await places.json()).places[0].timeZone,'Asia/Kathmandu'); assert.match(calls[3][1].headers['X-Goog-FieldMask'],/places.timeZone/); assert.equal(JSON.parse(calls[2][1].body).response,'second-token');
   } finally {globalThis.fetch=original;}
+});
+
+test('times out a stalled Gemini request without automatically retrying', async t => {
+  const timeout = AbortSignal.abort(new DOMException('Timeout', 'TimeoutError'));
+  t.mock.method(AbortSignal, 'timeout', milliseconds => {
+    assert.equal(milliseconds, 30_000);
+    return timeout;
+  });
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.match(url, /gemini-3\.5-flash-lite:generateContent$/);
+    assert.equal(options.signal, timeout);
+    throw timeout.reason;
+  });
+  const response = await handleRequest(request('/extract', payload), env, async () => null);
+  assert.equal(response.status, 504);
+  assert.match((await response.json()).error, /Gemini took too long/);
+  assert.equal(fetchMock.mock.callCount(), 1);
 });

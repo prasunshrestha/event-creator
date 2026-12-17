@@ -63,6 +63,7 @@ test('valid extraction reserves one slot before sending data to Gemini', async t
   });
   const response = await extract();
   assert.equal(response.status, 200);
+  assert.match(response.headers.get('Server-Timing'), /^turnstile;dur=\d+, quota;dur=\d+, gemini;dur=\d+$/);
   assert.equal((await response.json()).event.title, 'Dinner');
   assert.equal(calls.length, 2);
   assert.equal(calls[0], config.GEMINI_QUOTA_URL);

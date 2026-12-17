@@ -70,8 +70,26 @@ label small { color: var(--muted); font-size: 10px; font-weight: 400; }
   gap: 12px;
 }
 .date-fields { --field-min-width: 10rem; }
-.form-grid label { margin-bottom: 0; }
+.form-grid label { margin-bottom: 7px; }
 .form-grid input { min-inline-size: 0; }
+.form-grid input[aria-invalid="true"] { border-color: #f0a89b; }
+.temporal-field { min-width: 0; }
+.temporal-control { position: relative; }
+.temporal-control > input:first-child { padding-inline-end: 3.4rem; }
+.native-picker { position: absolute; inset: 0; height: 100%; opacity: 0; pointer-events: none; }
+.picker-button {
+  position: absolute;
+  inset-block: 5px;
+  inset-inline-end: 5px;
+  padding-inline: 7px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: 600 11px 'DM Sans', sans-serif;
+  cursor: pointer;
+}
+.picker-button:hover, .picker-button:focus-visible { background: var(--surface); color: var(--text); }
 .check { display: flex; align-items: center; gap: 8px; margin-top: 15px; color: #c7d6c8; font-size: 12px; }
 .check input { width: auto; margin: 0; accent-color: var(--accent); }
 .hint { margin: 6px 0; color: var(--muted); font-size: 11px; line-height: 1.6; }

@@ -9,6 +9,42 @@ function dateParts(date, time = '00:00') {
   return { year, month, day, hour, minute, value };
 }
 
+const months = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const pad = number => String(number).padStart(2, '0');
+
+export function parseEventDate(value, today) {
+  const input = value.trim().toLowerCase();
+  if (input === 'today') return today;
+  if (input === 'tomorrow') return new Date(dateParts(today).value + 86_400_000).toISOString().slice(0, 10);
+
+  let date = input;
+  const named = /^(?:([a-z]+)\.?\s+(\d{1,2})|(\d{1,2})\s+([a-z]+)\.?)(?:,?\s+(\d{4}))?$/.exec(input);
+  if (named) {
+    const [, leadingMonth, trailingDay, leadingDay, trailingMonth, year = today.slice(0, 4)] = named;
+    const name = leadingMonth ?? trailingMonth;
+    const month = months.findIndex(candidate => candidate === name || candidate.slice(0, 3) === name);
+    date = `${year}-${pad(month + 1)}-${pad(trailingDay ?? leadingDay)}`;
+  }
+  try { dateParts(date); return date; }
+  catch { return ''; }
+}
+
+export function parseEventTime(value) {
+  const input = value.trim().toLowerCase();
+  if (input === 'noon') return '12:00';
+  if (input === 'midnight') return '00:00';
+
+  const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(input);
+  if (!match) return '';
+  const [, hours, minutes, period] = match;
+  const hour = Number(hours);
+  const validHour = period ? hour >= 1 && hour <= 12 : Boolean(minutes) && hour <= 23;
+  if (!validHour || Number(minutes ?? 0) > 59) return '';
+
+  const hour24 = period ? hour % 12 + (period === 'pm' ? 12 : 0) : hour;
+  return `${pad(hour24)}:${minutes ?? '00'}`;
+}
+
 export function localToUtc(date, time, zone) {
   const target = dateParts(date, time);
   let formatter;

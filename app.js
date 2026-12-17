@@ -1,4 +1,4 @@
-import { buildCalendar } from './calendar.js';
+import { buildCalendar, parseEventDate, parseEventTime } from './calendar.js?v=typed-dates';
 import { API_BASE, TURNSTILE_SITE_KEY } from './config.js?v=turnstile';
 import { createTimeZonePicker } from './time-zones.js';
 const $ = selector => document.querySelector(selector);
@@ -6,6 +6,7 @@ const form = $('#event-form');
 const timeZonePicker = createTimeZonePicker($('#zone-search'), form.elements.timeZone, $('#zone-options'), $('#zone-empty'));
 const zoneHint = 'Try Kathmandu, Eastern Time, or Pacific Time.';
 let images = []; let selectedPlace = null;
+let imagePreparation;
 const inputStatus = $('#input-status');
 const startupStatus = $('#startup-status');
 const localPreview = location.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(location.hostname) && location.port === '8000';
@@ -66,29 +67,37 @@ async function verificationToken() {
     verificationInProgress = false;
   }
 }
-async function api(path, payload, button) {
+async function api(path, payload, button, ready = Promise.resolve(true)) {
   if (button && !localPreview) button.textContent = 'Verifying…';
   const token = await verificationToken();
+  if (button && backendStartup) button.textContent = 'Waiting for Render…';
+  if (!await ready) return null;
   if (button) button.textContent = 'Extracting event details…';
   const base = localPreview ? '' : API_BASE;
-  const response = await fetch(base + path, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,turnstileToken:token})});
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || `Request failed (${response.status}). Please try again.`);
-  return result;
+  const signal = AbortSignal.timeout(50_000);
+  try {
+    const response = await fetch(base + path, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,turnstileToken:token}),signal});
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result) throw new Error(result?.error || 'The service couldn’t finish the request. Try again.');
+    return result;
+  } catch (error) {
+    if (signal.aborted) throw new Error('The request timed out. Try again.');
+    throw error;
+  }
 }
 
 async function checkBackend() {
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline) {
     try {
-      const timeout = Math.min(8_000, deadline - Date.now());
+      const timeout = Math.min(20_000, deadline - Date.now());
       if (timeout <= 0) break;
       const response = await fetch(`${API_BASE}/health`, {cache: 'no-store', signal: AbortSignal.timeout(timeout)});
       if (response.ok && (await response.json()).ready === true) return true;
     } catch {
       // Render may serve a temporary loading page while the process starts.
     }
-    const pause = Math.min(3_000, deadline - Date.now());
+    const pause = Math.min(2_000, deadline - Date.now());
     if (pause > 0) await new Promise(resolve => setTimeout(resolve, pause));
   }
   return false;
@@ -100,12 +109,12 @@ function prepareBackend() {
 
   startupStatus.textContent = '';
   const notice = setTimeout(() => {
-    startupStatus.textContent = 'The extraction service is waking up. This can take about a minute. You can add event details while you wait.';
+    startupStatus.textContent = 'Render is starting the extraction service. This usually takes about a minute.';
   }, 800);
 
   backendStartup = checkBackend().then(ready => {
     if (ready) backendReadyUntil = Date.now() + 60_000;
-    startupStatus.textContent = ready ? '' : 'The extraction service hasn’t responded yet. Select Find event details to try again.';
+    startupStatus.textContent = ready ? '' : 'Render didn’t start within 90 seconds. Select Find event details to try again.';
     return ready;
   }).finally(() => {
     clearTimeout(notice);
@@ -116,20 +125,63 @@ function prepareBackend() {
 
 // Wake the free service with a health check as the page opens.
 void prepareBackend();
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void prepareBackend();
+});
+
+function prepareExtraction() {
+  void prepareBackend();
+  if (usesRenderHealthCheck && TURNSTILE_SITE_KEY) void loadTurnstile().catch(() => {});
+}
+$('#source-text').addEventListener('input', prepareExtraction);
 
 function renderImages() {
   const host = $('#attachments'); host.replaceChildren();
   images.forEach((image, index) => { const tag = document.createElement('span'); tag.className = 'attachment'; tag.textContent = image.name; const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×'; remove.setAttribute('aria-label',`Remove ${image.name}`); remove.onclick = () => { images.splice(index,1); renderImages(); }; tag.append(remove); host.append(tag); });
 }
-async function addFiles(files) {
-  const added = [...files];
+async function compactScreenshot(file) {
+  if (file.size < 500_000 || !['image/png', 'image/jpeg'].includes(file.type) || !window.createImageBitmap) return file;
+  try {
+    const image = await createImageBitmap(file);
+    try {
+      const {width, height} = image;
+      const scale = Math.min(1, 4096 / Math.max(width, height), Math.sqrt(3_000_000 / (width * height)));
+      if (scale === 1) return file;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+      const resized = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', 0.94));
+      return resized?.type === 'image/webp' && resized.size < file.size ? resized : file;
+    } finally { image.close(); }
+  } catch { return file; }
+}
+
+async function prepareFiles(added) {
   if (images.length + added.length > 4) { inputStatus.textContent = 'Add up to four images at a time.'; return; }
   if (added.some(file => !['image/png','image/jpeg','image/webp','image/gif'].includes(file.type))) { inputStatus.textContent = 'Please use PNG, JPG, WEBP, or GIF images.'; return; }
   if (images.reduce((sum, item) => sum + item.size, 0) + added.reduce((sum, file) => sum + file.size, 0) > 5_500_000) { inputStatus.textContent = 'Images must total less than 5.5 MB.'; return; }
   try {
-    const read = file => new Promise((resolve,reject) => { const reader = new FileReader(); reader.onload = () => resolve({name:file.name || 'Pasted image',type:file.type,size:file.size,data:reader.result.split(',')[1]}); reader.onerror = reject; reader.readAsDataURL(file); });
+    const read = async file => {
+      const image = await compactScreenshot(file);
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve({name:file.name || 'Pasted image',type:image.type,size:image.size,data:reader.result.split(',')[1]});
+        reader.onerror = reject;
+        reader.readAsDataURL(image);
+      });
+    };
     images.push(...await Promise.all(added.map(read))); inputStatus.textContent = ''; renderImages();
   } catch { inputStatus.textContent = 'Could not read that image. Please try again.'; }
+}
+
+function addFiles(files) {
+  const added = [...files].filter(Boolean);
+  if (!added.length) return;
+  prepareExtraction();
+  const batch = (imagePreparation ?? Promise.resolve()).then(() => prepareFiles(added));
+  imagePreparation = batch;
+  void batch.finally(() => { if (imagePreparation === batch) imagePreparation = undefined; });
 }
 $('#image-input').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
 const drop = $('#drop-zone'); drop.addEventListener('click', () => $('#image-input').click()); drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#image-input').click(); } });
@@ -138,6 +190,35 @@ for (const name of ['dragleave','drop']) drop.addEventListener(name,e => { e.pre
 drop.addEventListener('drop', e => addFiles(e.dataTransfer.files));
 document.addEventListener('paste', e => { const files = [...(e.clipboardData?.items || [])].filter(item => item.kind === 'file' && item.type.startsWith('image/')).map(item => item.getAsFile()).filter(Boolean); if (files.length) { e.preventDefault(); addFiles(files); } });
 function localDate() { const d = new Date(); return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'); }
+const dateFields = ['startDate', 'endDate'];
+const timeFields = ['startTime', 'endTime'];
+const temporalFields = [...dateFields, ...timeFields];
+
+function parseTemporalField(field) {
+  return dateFields.includes(field.name) ? parseEventDate(field.value, localDate()) : parseEventTime(field.value);
+}
+
+for (const name of temporalFields) {
+  const field = form.elements[name];
+  const picker = field.parentElement.querySelector('.native-picker');
+  const button = field.parentElement.querySelector('.picker-button');
+  button.hidden = typeof picker.showPicker !== 'function';
+  field.addEventListener('input', () => field.removeAttribute('aria-invalid'));
+  field.addEventListener('blur', () => {
+    const value = parseTemporalField(field);
+    if (value) field.value = value;
+  });
+  button.addEventListener('click', () => {
+    picker.value = parseTemporalField(field);
+    try { picker.showPicker(); }
+    catch { field.focus(); }
+  });
+  picker.addEventListener('change', () => {
+    field.value = picker.value;
+    field.removeAttribute('aria-invalid');
+  });
+}
+
 function setAllDay() {
   const allDay = form.elements.allDay.checked;
   $('#time-fields').hidden = allDay;
@@ -146,16 +227,24 @@ function setAllDay() {
 form.elements.allDay.addEventListener('change',setAllDay);
 $('#extract').addEventListener('click', async () => {
   inputStatus.textContent = ''; const text = $('#source-text').value;
-  if (!text.trim() && !images.length) { inputStatus.textContent = 'Paste some details or add an image first.'; return; }
-  const payload = {text, images:images.map(({type,data})=>({type,data})), today:localDate()};
   const button = $('#extract');
   button.disabled = true;
   try {
     const ready = prepareBackend();
-    if (backendStartup) button.textContent = 'Waiting for the service…';
-    if (!await ready) return;
-    const {event} = await api('/extract',payload,button);
+    if (imagePreparation) {
+      button.textContent = 'Preparing images…';
+      await imagePreparation;
+    }
+    if (!text.trim() && !images.length) {
+      if (!inputStatus.textContent) inputStatus.textContent = 'Paste some details or add an image first.';
+      return;
+    }
+    const payload = {text, images:images.map(({type,data})=>({type,data})), today:localDate()};
+    const result = await api('/extract', payload, button, ready);
+    if (!result) return;
+    const {event} = result;
     for (const key of ['title','startDate','endDate','startTime','endTime','location','notes']) form.elements[key].value = typeof event[key] === 'string' ? event[key] : '';
+    for (const name of temporalFields) form.elements[name].removeAttribute('aria-invalid');
     const eventZone = typeof event.timeZone === 'string' ? event.timeZone.trim() : '';
     timeZonePicker.set(eventZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
     form.elements.allDay.checked = event.allDay === true; setAllDay();
@@ -187,12 +276,28 @@ $('#find-places').addEventListener('click', async () => {
 });
 form.addEventListener('submit', e => {
   e.preventDefault();
-  if (!form.elements.allDay.checked && !timeZonePicker.validate()) {
+  const allDay = form.elements.allDay.checked;
+  const status = $('#form-status');
+  for (const name of allDay ? dateFields : temporalFields) {
+    const field = form.elements[name];
+    const value = parseTemporalField(field);
+    if (!value) {
+      field.setAttribute('aria-invalid', 'true');
+      status.style.color = '';
+      status.textContent = dateFields.includes(name)
+        ? 'Enter a date like Dec 20, 2026 or tomorrow.'
+        : 'Enter a time like 8pm or 20:00.';
+      field.focus();
+      return;
+    }
+    field.value = value;
+  }
+  if (!allDay && !timeZonePicker.validate()) {
     $('#form-status').style.color = '';
     $('#form-status').textContent = 'Choose an event time zone from the list.';
     return;
   }
-  const values = Object.fromEntries(new FormData(form).entries()); values.allDay = form.elements.allDay.checked;
+  const values = Object.fromEntries(new FormData(form).entries()); values.allDay = allDay;
   if (selectedPlace?.url) values.notes = [values.notes, `Google Maps: ${selectedPlace.url}`].filter(Boolean).join('\n\n');
   try { const content = buildCalendar(values); const url = URL.createObjectURL(new Blob([content],{type:'text/calendar;charset=utf-8'})); const a = document.createElement('a'); a.href = url; a.download = 'gather-event.ics'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url),1000); $('#form-status').style.color = '#a7d5b1'; $('#form-status').textContent = 'Downloaded. Open the file to add it to Apple Calendar.'; }
   catch (error) { $('#form-status').style.color = ''; $('#form-status').textContent = error.message; }
