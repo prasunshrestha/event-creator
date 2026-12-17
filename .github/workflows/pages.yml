@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
     paths:
+      - .github/workflows/pages.yml
       - app.js
       - calendar.js
       - config.js
@@ -13,6 +14,7 @@ on:
       - time-zones.js
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -24,6 +26,8 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    env:
+      PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -38,7 +42,25 @@ jobs:
           mkdir _site
           cp index.html styles.css app.js calendar.js config.js time-zones.js _site/
       - uses: actions/upload-pages-artifact@v4
+        id: upload
         with:
           path: _site
+          name: ${{ env.PAGES_ARTIFACT }}
+      - name: Wait for GitHub to list the uploaded bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
+        run: |
+          for delay in 1 2 3 4 5; do
+            artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --method GET -f "name=$PAGES_ARTIFACT" --jq '.artifacts[0].id') || artifact=''
+            if [ -n "$ARTIFACT_ID" ] && [ "$artifact" = "$ARTIFACT_ID" ]; then
+              exit 0
+            fi
+            sleep "$delay"
+          done
+          echo 'GitHub has not listed the uploaded Pages bundle yet.' >&2
+          exit 1
       - uses: actions/deploy-pages@v4
         id: deployment
+        with:
+          artifact_name: ${{ env.PAGES_ARTIFACT }}
