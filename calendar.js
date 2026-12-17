@@ -100,7 +100,7 @@ export function buildCalendar(event, now = Date.now(), uid = globalThis.crypto.r
     if (to <= from) throw new Error('The end must be after the start.');
     dates = [`DTSTART:${stamp(from)}`, `DTEND:${stamp(to)}`];
   }
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Gather//Event Creator//EN', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT', `UID:${uid}@gather-event`, `DTSTAMP:${stamp(now)}`, ...dates, `SUMMARY:${escapeText(event.title)}`];
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Patro//Event Creator//EN', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT', `UID:${uid}@gather-event`, `DTSTAMP:${stamp(now)}`, ...dates, `SUMMARY:${escapeText(event.title)}`];
   if (event.location) lines.push(`LOCATION:${escapeText(event.location)}`);
   if (event.notes) lines.push(`DESCRIPTION:${escapeText(event.notes)}`);
   lines.push('END:VEVENT', 'END:VCALENDAR');

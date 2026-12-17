@@ -6,7 +6,7 @@ const unavailable = {
 };
 const exhausted = {
   status: 429,
-  error: 'Gather reached its daily Gemini request limit. It resets at midnight Pacific time.',
+  error: 'Patro reached its daily request limit. Try again after midnight Pacific time.',
 };
 
 export async function reserveGeminiInD1(env) {

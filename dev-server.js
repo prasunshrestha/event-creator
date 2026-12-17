@@ -18,4 +18,4 @@ createServer(async (req,res) => {
     const entry = staticFiles[url.pathname]; if (req.method !== 'GET' || !entry) { res.writeHead(404); res.end('Not found'); return; }
     res.writeHead(200,{'Content-Type':entry[1],'Cache-Control':'no-store'}); res.end(await readFile(new URL(entry[0],import.meta.url)));
   } catch { res.writeHead(500); res.end('Local server error'); }
-}).listen(8000,'127.0.0.1',() => console.log('Gather is running at http://localhost:8000'));
+}).listen(8000,'127.0.0.1',() => console.log('Patro is running at http://localhost:8000'));

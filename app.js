@@ -1,4 +1,4 @@
-import { buildCalendar, formatEventTime, parseEventDate, parseEventTime } from './calendar.js?v=am-pm';
+import { buildCalendar, formatEventTime, parseEventDate, parseEventTime } from './calendar.js?v=patro';
 import { API_BASE, TURNSTILE_SITE_KEY } from './config.js?v=edge';
 import { createTimeZonePicker } from './time-zones.js';
 const $ = selector => document.querySelector(selector);
@@ -261,6 +261,6 @@ form.addEventListener('submit', e => {
   }
   const values = {...Object.fromEntries(new FormData(form).entries()), ...parsedFields, allDay};
   if (selectedPlace?.url) values.notes = [values.notes, `Google Maps: ${selectedPlace.url}`].filter(Boolean).join('\n\n');
-  try { const content = buildCalendar(values); const url = URL.createObjectURL(new Blob([content],{type:'text/calendar;charset=utf-8'})); const a = document.createElement('a'); a.href = url; a.download = 'gather-event.ics'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url),1000); $('#form-status').style.color = '#a7d5b1'; $('#form-status').textContent = 'Downloaded. Open the file to add it to Apple Calendar.'; }
+  try { const content = buildCalendar(values); const url = URL.createObjectURL(new Blob([content],{type:'text/calendar;charset=utf-8'})); const a = document.createElement('a'); a.href = url; a.download = 'patro-event.ics'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url),1000); $('#form-status').style.color = '#a7d5b1'; $('#form-status').textContent = 'Downloaded. Open the file to add it to Apple Calendar.'; }
   catch (error) { $('#form-status').style.color = ''; $('#form-status').textContent = error.message; }
 });

@@ -1,4 +1,4 @@
-# Gather — event creator
+# Patro — event creator
 
 Paste text or screenshots to create an editable event and download an Apple Calendar-compatible `.ics` file. Visitors do not need API keys or accounts. A backend is required for automatic extraction.
 
