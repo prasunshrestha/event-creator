@@ -17,11 +17,12 @@ test('parses named and relative dates and rejects invalid or ambiguous dates', (
 test('normalizes typed 12-hour and 24-hour times and rejects incomplete times', () => {
   for (const [input, expected] of [
     ['8pm', '20:00'], ['8 PM', '20:00'], ['8:30 pm', '20:30'], ['20:30', '20:30'],
+    ['1030p', '22:30'], ['1030PM', '22:30'], ['930a', '09:30'], ['12:15 p.m.', '12:15'],
     ['12am', '00:00'], ['12pm', '12:00'], ['midnight', '00:00'], ['noon', '12:00'],
   ]) {
     assert.equal(parseEventTime(input), expected);
   }
-  for (const invalid of ['8', '0pm', '13pm', '8:60pm', '24:00', '8:3pm']) {
+  for (const invalid of ['8', '0pm', '13pm', '8:60pm', '24:00', '8:3pm', '1030', '1060p', '1300pm']) {
     assert.equal(parseEventTime(invalid), '');
   }
 });

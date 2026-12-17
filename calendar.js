@@ -30,18 +30,19 @@ export function parseEventDate(value, today) {
 }
 
 export function parseEventTime(value) {
-  const input = value.trim().toLowerCase();
+  const input = value.trim().toLowerCase().replace(/([ap])\.\s*m\.?$/, '$1m');
   if (input === 'noon') return '12:00';
   if (input === 'midnight') return '00:00';
 
-  const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(input);
+  const match = /^(\d{1,2})(\d{2})\s*([ap])m?$/.exec(input)
+    ?? /^(\d{1,2})(?::(\d{2}))?\s*(?:([ap])m?)?$/.exec(input);
   if (!match) return '';
   const [, hours, minutes, period] = match;
   const hour = Number(hours);
   const validHour = period ? hour >= 1 && hour <= 12 : Boolean(minutes) && hour <= 23;
   if (!validHour || Number(minutes ?? 0) > 59) return '';
 
-  const hour24 = period ? hour % 12 + (period === 'pm' ? 12 : 0) : hour;
+  const hour24 = period ? hour % 12 + (period === 'p' ? 12 : 0) : hour;
   return `${pad(hour24)}:${minutes ?? '00'}`;
 }
 

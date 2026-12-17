@@ -1,12 +1,14 @@
-import { buildCalendar, formatEventTime, parseEventDate, parseEventTime } from './calendar.js?v=patro';
+import { buildCalendar, formatEventTime, parseEventDate, parseEventTime } from './calendar.js?v=share-1';
 import { API_BASE, TURNSTILE_SITE_KEY } from './config.js?v=edge';
-import { createTimeZonePicker } from './time-zones.js';
+import { createShareLink, eventFragment, readShareLink } from './share.js?v=share-1';
+import { createTimeZonePicker, timeZoneLabel } from './time-zones.js?v=share-1';
 const $ = selector => document.querySelector(selector);
 const form = $('#event-form');
 const timeZonePicker = createTimeZonePicker($('#zone-search'), form.elements.timeZone, $('#zone-options'), $('#zone-empty'));
 const zoneHint = 'Try Kathmandu, Eastern Time, or Pacific Time.';
 let images = []; let selectedPlace = null;
 let imagePreparation;
+let eventIdentity;
 const inputStatus = $('#input-status');
 const localPreview = location.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(location.hostname) && location.port === '8000';
 let verificationInProgress = false;
@@ -48,7 +50,7 @@ async function verificationToken() {
       try {
         widget = window.turnstile.render(container, {
           sitekey: TURNSTILE_SITE_KEY, action: 'event_creator', execution: 'execute', appearance: 'interaction-only',
-          theme: 'dark', size: 'flexible', retry: 'never', 'response-field': false,
+          theme: 'dark', size: container.clientWidth < 300 ? 'compact' : 'flexible', retry: 'never', 'response-field': false,
           callback: done(resolve),
           'error-callback': done(() => reject(new Error('Verification failed. Please try again.'))),
           'expired-callback': done(() => reject(new Error('Verification expired. Please try again.'))),
@@ -143,7 +145,7 @@ function addFiles(files) {
   void batch.finally(() => { if (imagePreparation === batch) imagePreparation = undefined; });
 }
 $('#image-input').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
-const drop = $('#drop-zone'); drop.addEventListener('click', () => $('#image-input').click()); drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#image-input').click(); } });
+const drop = $('#drop-zone'); drop.addEventListener('click', () => $('#image-input').click());
 for (const name of ['dragenter','dragover']) drop.addEventListener(name,e => { e.preventDefault(); drop.classList.add('drag'); });
 for (const name of ['dragleave','drop']) drop.addEventListener(name,e => { e.preventDefault(); drop.classList.remove('drag'); });
 drop.addEventListener('drop', e => addFiles(e.dataTransfer.files));
@@ -210,12 +212,17 @@ $('#extract').addEventListener('click', async () => {
     form.elements.allDay.checked = event.allDay === true; setAllDay();
     const warnings = Array.isArray(event.warnings) ? event.warnings.filter(x => typeof x === 'string') : [];
     $('#warnings').textContent = warnings.length ? 'Review: ' + warnings.join(' · ') : ''; $('#warnings').hidden = !warnings.length;
-    $('#empty-state').hidden = true; form.hidden = false; selectedPlace = null; $('#location-state').textContent = 'Not verified'; $('#places').replaceChildren(); $('#place-status').textContent = ''; $('#form-status').textContent = '';
+    $('#empty-state').hidden = true; form.hidden = false; selectedPlace = null; eventIdentity = undefined; $('#location-state').textContent = 'Not verified'; $('#places').replaceChildren(); $('#place-status').textContent = ''; $('#form-status').textContent = '';
     $('#zone-hint').textContent = !eventZone && form.elements.timeZone.value
       ? 'Defaults to your device’s time zone when the event doesn’t specify one.'
       : zoneHint;
+    if (matchMedia('(max-width: 740px)').matches) {
+      const preview = $('#preview-title');
+      preview.focus({preventScroll:true});
+      preview.scrollIntoView();
+    }
   } catch (error) { inputStatus.textContent = error.message || 'Couldn’t find event details. Try again.'; }
-  finally { button.disabled = false; button.innerHTML = 'Find event details <span>↗</span>'; }
+  finally { button.disabled = false; button.innerHTML = 'Find event details <span aria-hidden="true">↗</span>'; }
 });
 form.elements.location.addEventListener('input', () => { selectedPlace = null; $('#location-state').textContent = 'Not verified'; $('#places').replaceChildren(); });
 $('#find-places').addEventListener('click', async () => {
@@ -234,7 +241,43 @@ $('#find-places').addEventListener('click', async () => {
     }; list.append(button); }
   } catch (error) { status.textContent = error.message || 'Could not search for this location.'; }
 });
-form.addEventListener('submit', e => {
+function downloadCalendar(content) {
+  const url = URL.createObjectURL(new Blob([content], {type:'text/calendar;charset=utf-8'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'patro-event.ics';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function shareCalendar(event, identity) {
+  const base = location.protocol === 'https:' ? new URL('.', location.href) : 'https://prasunshrestha.github.io/event-creator/';
+  const url = createShareLink(base, event, identity);
+  if (navigator.share) {
+    try { await navigator.share({title:event.title, url}); return; }
+    catch (error) { if (error.name === 'AbortError') return; }
+  }
+  $('#share-url').value = url;
+  $('#share-status').textContent = '';
+  $('#share-dialog').showModal();
+}
+
+$('#copy-share').addEventListener('click', async () => {
+  const input = $('#share-url');
+  const status = $('#share-status');
+  try {
+    await navigator.clipboard.writeText(input.value);
+    status.textContent = 'Link copied.';
+  } catch {
+    input.focus();
+    input.select();
+    status.textContent = 'Copy the selected link.';
+  }
+});
+
+form.addEventListener('submit', async e => {
   e.preventDefault();
   const allDay = form.elements.allDay.checked;
   const status = $('#form-status');
@@ -247,7 +290,7 @@ form.addEventListener('submit', e => {
       status.style.color = '';
       status.textContent = dateFields.includes(name)
         ? 'Enter a date like Dec 20, 2026 or tomorrow.'
-        : 'Enter a time like 8 PM or 9:30 AM.';
+        : 'Enter a time like 8 PM or 1030p.';
       field.focus();
       return;
     }
@@ -261,6 +304,70 @@ form.addEventListener('submit', e => {
   }
   const values = {...Object.fromEntries(new FormData(form).entries()), ...parsedFields, allDay};
   if (selectedPlace?.url) values.notes = [values.notes, `Google Maps: ${selectedPlace.url}`].filter(Boolean).join('\n\n');
-  try { const content = buildCalendar(values); const url = URL.createObjectURL(new Blob([content],{type:'text/calendar;charset=utf-8'})); const a = document.createElement('a'); a.href = url; a.download = 'patro-event.ics'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url),1000); $('#form-status').style.color = '#a7d5b1'; $('#form-status').textContent = 'Downloaded. Open the file to add it to Apple Calendar.'; }
-  catch (error) { $('#form-status').style.color = ''; $('#form-status').textContent = error.message; }
+  try {
+    eventIdentity ??= {uid:crypto.randomUUID(), createdAt:Date.now()};
+    const content = buildCalendar(values, eventIdentity.createdAt, eventIdentity.uid);
+    status.textContent = '';
+    if (e.submitter?.id === 'share-event') {
+      await shareCalendar(values, eventIdentity);
+    } else {
+      downloadCalendar(content);
+      status.style.color = '#a7d5b1';
+      status.textContent = 'Downloaded. Open the file to add it to Apple Calendar.';
+    }
+  } catch (error) {
+    status.style.color = '';
+    status.textContent = error.message;
+  }
 });
+
+const sharedDateFormat = new Intl.DateTimeFormat(undefined, {dateStyle:'long', timeZone:'UTC'});
+function sharedSchedule(event) {
+  const start = sharedDateFormat.format(new Date(`${event.startDate}T00:00:00Z`));
+  const end = sharedDateFormat.format(new Date(`${event.endDate}T00:00:00Z`));
+  const range = start === end ? start : `${start} – ${end}`;
+  if (event.allDay) return `${range}\nAll day`;
+
+  const startTime = formatEventTime(event.startTime);
+  const endTime = formatEventTime(event.endTime);
+  const when = start === end ? `${start}\n${startTime} – ${endTime}` : `${start}, ${startTime} – ${end}, ${endTime}`;
+  return `${when}\n${timeZoneLabel(event.timeZone)}`;
+}
+
+function renderSharedEvent() {
+  const showingShare = location.hash.startsWith(eventFragment);
+  $('#creator').hidden = showingShare;
+  $('#shared-event').hidden = !showingShare;
+  document.title = 'Patro — event creator';
+  if (!showingShare) return;
+
+  const title = $('#shared-title');
+  const schedule = $('#shared-schedule');
+  const place = $('#shared-location');
+  const notes = $('#shared-notes');
+  const download = $('#shared-download');
+  const status = $('#shared-status');
+  try {
+    const {event, uid, createdAt} = readShareLink(location.hash);
+    const calendar = buildCalendar(event, createdAt, uid);
+    document.title = `${event.title} — Patro`;
+    title.textContent = event.title;
+    schedule.textContent = sharedSchedule(event);
+    schedule.hidden = false;
+    place.textContent = event.location;
+    place.hidden = !event.location;
+    notes.textContent = event.notes;
+    notes.hidden = !event.notes;
+    status.textContent = '';
+    download.hidden = false;
+    download.onclick = () => downloadCalendar(calendar);
+  } catch {
+    title.textContent = 'Shared event';
+    schedule.hidden = place.hidden = notes.hidden = download.hidden = true;
+    download.onclick = null;
+    status.textContent = 'This event link is invalid or incomplete.';
+  }
+}
+
+window.addEventListener('hashchange', renderSharedEvent);
+renderSharedEvent();

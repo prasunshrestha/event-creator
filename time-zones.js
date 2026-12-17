@@ -88,6 +88,10 @@ function searchZones(value) {
   return matches.sort((a, b) => score(a) - score(b));
 }
 
+export function timeZoneLabel(id) {
+  return fromId(id)?.label ?? id;
+}
+
 export function createTimeZonePicker(input, zoneId, list, empty) {
   let matches = [];
   let active = -1;

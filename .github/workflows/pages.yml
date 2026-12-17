@@ -10,6 +10,7 @@ on:
       - calendar.js
       - config.js
       - index.html
+      - share.js
       - styles.css
       - time-zones.js
 
@@ -40,7 +41,7 @@ jobs:
       - name: Stage frontend
         run: |
           mkdir _site
-          cp index.html styles.css app.js calendar.js config.js time-zones.js _site/
+          cp index.html styles.css app.js calendar.js config.js time-zones.js share.js _site/
       - uses: actions/upload-pages-artifact@v4
         id: upload
         with:

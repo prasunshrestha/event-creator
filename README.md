@@ -27,7 +27,7 @@ The Worker rate-limits requests and verifies Turnstile and event input before re
 
 ## Calendar behavior
 
-Timed events are interpreted in the event's IANA time zone and exported as UTC. Ambiguous and nonexistent local times around daylight-saving transitions are rejected. The end date of an all-day event is inclusive in the form. Review the event before downloading.
+Timed events are interpreted in the event's IANA time zone and exported as UTC. Ambiguous and nonexistent local times around daylight-saving transitions are rejected. The end date of an all-day event is inclusive in the form. Review the event before downloading or sharing. A share link contains the reviewed event details in its URL fragment. Anyone with the link can open Patro and download the calendar file.
 
 ## Tests
 
