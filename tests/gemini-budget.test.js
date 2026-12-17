@@ -59,7 +59,7 @@ test('valid extraction reserves one slot before sending data to Gemini', async t
       assert.equal(options.body, undefined);
       return Response.json({reserved: true, day: geminiQuotaDay()});
     }
-    return Response.json({candidates: [{content: {parts: [{text: '{"title":"Dinner"}'}]}}]});
+    return Response.json({candidates: [{content: {parts: [{text: '{"foundEvent":true,"title":"Dinner"}'}]}}]});
   });
   const response = await extract();
   assert.equal(response.status, 200);

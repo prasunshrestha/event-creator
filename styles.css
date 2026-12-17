@@ -45,8 +45,7 @@ textarea:focus, input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px
 .attachments { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 10px; }
 .attachment { padding: 6px 9px; border-radius: 5px; background: #2b3c30; color: #d1e4d3; font-size: 11px; }
 .attachment button { margin-left: 5px; border: 0; background: none; color: #d1e4d3; cursor: pointer; }
-.input-bottom { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 21px; padding-top: 20px; border-top: 1px solid var(--border); }
-.input-bottom > span { color: var(--muted); font-size: 11px; }
+.input-bottom { display: flex; justify-content: flex-end; margin-top: 21px; padding-top: 20px; border-top: 1px solid var(--border); }
 .primary { padding: 14px 17px; border: 0; border-radius: 7px; background: #b3d2b8; color: #17241b; font: 700 12px 'DM Sans', sans-serif; white-space: nowrap; cursor: pointer; }
 .primary:hover { background: #d0e8d3; }
 .primary:disabled { opacity: .6; cursor: wait; }
@@ -121,8 +120,6 @@ dialog::backdrop { background: #070c09bb; }
   .input-card > textarea { height: 155px; }
   .result-card { min-height: 340px; }
   .empty-state { padding-top: 45px; }
-  .input-bottom { flex-wrap: wrap; }
-  .input-bottom > span { order: 2; }
   .input-bottom .primary { width: 100%; }
 }
 

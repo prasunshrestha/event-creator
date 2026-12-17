@@ -54,7 +54,7 @@ test('Render calls Gemini only after verification, and rejects concurrent and la
       assert.equal(JSON.parse(options.body).response, 'sample-token');
       return new Promise(resolve => { finishVerification = () => resolve(Response.json(success)); });
     }
-    return Response.json({candidates: [{content: {parts: [{text: '{"title":"Dinner"}'}]}}]});
+    return Response.json({candidates: [{content: {parts: [{text: '{"foundEvent":true,"title":"Dinner"}'}]}}]});
   });
   const guard = createRenderGuard();
   const first = extract(guard, 'sample-token');
