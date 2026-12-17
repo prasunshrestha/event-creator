@@ -2,7 +2,6 @@ import {createHash} from 'node:crypto';
 import {validTurnstileToken, verifyTurnstile} from './worker/turnstile.js';
 
 const MINUTE = 60_000;
-const DAY = 86_400_000;
 const TOKEN_LIFETIME = 5 * MINUTE;
 const MAX_CHECKS_IN_FLIGHT = 16;
 const tooManyRequests = {status: 429, error: 'Too many requests. Try again shortly.'};
@@ -15,8 +14,8 @@ export function createRenderGuard() {
   let accepted = [];
 
   function hasCapacity(now) {
-    accepted = accepted.filter(time => time > now - DAY);
-    return accepted.length < 100 && accepted.filter(time => time > now - MINUTE).length < 12;
+    accepted = accepted.filter(time => time > now - MINUTE);
+    return accepted.length < 12;
   }
 
   return async function guard(env, body, origin, ip) {
@@ -53,7 +52,7 @@ export function createRenderGuard() {
       const failure = await verifyTurnstile(env.TURNSTILE_SECRET, token, new URL(origin).hostname, ip);
       if (failure) return failure;
       const verifiedAt = Date.now();
-      // Reserve quota only after verification, including when checks finish concurrently.
+      // Apply the shared burst limit after verification, even when checks finish concurrently.
       usedTokens.set(tokenId, verifiedAt + TOKEN_LIFETIME);
       if (!hasCapacity(verifiedAt)) return tooManyRequests;
       accepted.push(verifiedAt);
